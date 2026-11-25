@@ -139,5 +139,17 @@ namespace Rubickanov.Audio.Tests
                 Assert.LessOrEqual(v, 1f);
             }
         }
+
+        [Test]
+        public void InBody_FeetAndHeldThingsIn_NeighboursAndFarOut()
+        {
+            Assert.IsTrue(SoundMath.InBody(new Vector3(0.1f, -1.6f, 0.2f), 0.9f, 2.2f, 0.5f), "feet");
+            Assert.IsTrue(SoundMath.InBody(new Vector3(0f, -0.3f, 0.7f), 0.9f, 2.2f, 0.5f), "a held gun");
+            Assert.IsFalse(SoundMath.InBody(new Vector3(1.2f, -0.2f, 0f), 0.9f, 2.2f, 0.5f), "a neighbour");
+            Assert.IsFalse(SoundMath.InBody(new Vector3(0f, -3f, 0f), 0.9f, 2.2f, 0.5f), "under the deck");
+            Assert.IsFalse(SoundMath.InBody(new Vector3(0f, 1f, 0f), 0.9f, 2.2f, 0.5f), "overhead");
+            Assert.IsTrue(SoundMath.InBody(new Vector3(1f, 0f, 0f), 0.9f, 2.2f, 0.5f, wasIn: true), "leaves a quarter further out");
+            Assert.IsFalse(SoundMath.InBody(Vector3.zero, 0f, 2.2f, 0.5f), "radius 0: off");
+        }
     }
 }

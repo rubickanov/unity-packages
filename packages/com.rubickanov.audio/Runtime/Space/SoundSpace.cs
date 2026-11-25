@@ -48,9 +48,13 @@ namespace Rubickanov.Audio
         public readonly float Back;
         public readonly float Occlusion;
         public readonly float Cutoff;
+        /// <summary>Inside the listener's own body (<see cref="SoundSpaceSettings.SelfRadius"/>): heard flat.</summary>
+        public readonly bool Self;
 
-        public SpatialState(AudioSource source, SoundKind kind, float volume, float gain, float back, float occlusion, float cutoff)
+        public SpatialState(AudioSource source, SoundKind kind, float volume, float gain, float back, float occlusion, float cutoff,
+            bool self = false)
         {
+            Self = self;
             Source = source;
             Kind = kind;
             Volume = volume;
@@ -81,6 +85,12 @@ namespace Rubickanov.Audio
         public float ShadowCutoff = 0.55f;
         [Tooltip("Seconds (time constant) the head shadow follows a turn with, so a fast turn sweeps the filter.")]
         public float ShadowSmoothing = 0.06f;
+        [Tooltip("A source this close to the listener across, m (from SelfBelow under the ears to SelfAbove over them), is the listener's own body: own steps, a held gun, the own voice. It is heard flat, without HRTF, panning, head shadow or occlusion, as one hears oneself; a third-person camera is too far for it. 0: off.")]
+        public float SelfRadius = 0.9f;
+        [Tooltip("How far under the ears the own body reaches, m (the feet).")]
+        public float SelfBelow = 2.2f;
+        [Tooltip("How far over the ears the own body reaches, m.")]
+        public float SelfAbove = 0.5f;
         [Tooltip("One reverb zone on the listener for the kinds' outdoor reverb (the game places it).")]
         public bool OutdoorReverb = true;
         public int ReverbRoom = -1200;
@@ -106,6 +116,8 @@ namespace Rubickanov.Audio
         private static readonly HashSet<AudioSource> Loose = new();
         // Filters carrying the static air curve: a ticking kind must clear it before writing the cutoff.
         private static readonly HashSet<AudioLowPassFilter> Curved = new();
+        // Sources inside the listener's own body now: flat, whatever Binaural says.
+        private static readonly HashSet<AudioSource> Selfed = new();
         private static readonly AnimationCurve NoCurve = new();
 
         private readonly SoundSpaceSettings _settings;
@@ -151,6 +163,7 @@ namespace Rubickanov.Audio
         public static void Shape(AudioSource source, SoundKind kind)
         {
             KindCurves curves = KindCurves.Of(kind);
+            Selfed.Remove(source);
             source.spatialBlend = 1f;
             source.dopplerLevel = 0f;
             // A kind without reverb stays out of the zones: their send is taken before the source's filters, so a
@@ -198,6 +211,7 @@ namespace Rubickanov.Audio
                 if (s == null) Gone.Add(s!);
                 else if (s.spatialize != Binaural.AppliesLoose) SpatializeLoose(s);
             foreach (AudioSource s in Gone) Loose.Remove(s);
+            Selfed.RemoveWhere(s => s == null);
         }
 
         /// <summary>
@@ -231,6 +245,14 @@ namespace Rubickanov.Audio
         // makes the sound over a flat clip) reach it; the rolloff curve still sets the level, the binaural one on HRTF.
         private static void Spatialize(AudioSource source, SoundKind kind)
         {
+            if (Selfed.Contains(source))
+            {
+                source.spatialize = false;
+                source.spatializePostEffects = false;
+                source.spatialBlend = 0f;
+                return;
+            }
+
             bool on = Binaural.Applies(kind);
             source.spatialize = on;
             source.spatializePostEffects = on;
@@ -247,6 +269,7 @@ namespace Rubickanov.Audio
         public static void Unshape(AudioSource source)
         {
             Shaped.Remove(source);
+            Selfed.Remove(source);
             source.spatialize = false;
             source.spatializePostEffects = false;
             source.rolloffMode = AudioRolloffMode.Logarithmic;
@@ -343,7 +366,7 @@ namespace Rubickanov.Audio
                 ref Entry e = ref _entries[i];
                 if (!e.Alive || e.Source == null) continue;
                 into.Add(new SpatialState(e.Source, e.Kind, e.Volume, e.Gain, e.Back, e.Occ,
-                    e.Filter != null && e.Filter.enabled ? e.Filter.cutoffFrequency : SoundMath.MaxCutoff));
+                    e.Filter != null && e.Filter.enabled ? e.Filter.cutoffFrequency : SoundMath.MaxCutoff, e.Self));
             }
         }
 
@@ -361,6 +384,8 @@ namespace Rubickanov.Audio
         public void Remove(SpatialHandle handle)
         {
             if (!TryGet(handle, out int slot)) return;
+            ref Entry e = ref _entries[slot];
+            if (e.Self && e.Source != null) SetSelf(e.Source, e.Kind, false);
             Free(slot);
         }
 
@@ -404,6 +429,9 @@ namespace Rubickanov.Audio
 
         public void Dispose()
         {
+            for (int i = 0; i < _top; i++)
+                if (_entries[i].Alive && _entries[i].Self && _entries[i].Source != null)
+                    SetSelf(_entries[i].Source, _entries[i].Kind, false);
             Array.Clear(_entries, 0, _entries.Length);
             _free.Clear();
             _top = _count = _occluders = 0;
@@ -457,16 +485,40 @@ namespace Rubickanov.Audio
         {
             SoundSpaceSettings s = _settings;
             Vector3 to = e.Source.transform.position - at;
-            // HRTF is the head: no shadow of ours on top of it.
-            float back = Binaural.Applies(e.Kind) ? 0f : SoundMath.BackAmount(forward, to) * e.Kind.HeadShadow;
+            bool self = SoundMath.InBody(to, s.SelfRadius, s.SelfBelow, s.SelfAbove, e.Self);
+            if (self != e.Self)
+            {
+                e.Self = self;
+                SetSelf(e.Source, e.Kind, self);
+            }
+
+            // HRTF is the head: no shadow of ours on top of it; the own body has neither, nor occlusion.
+            float back = self || Binaural.Applies(e.Kind) ? 0f : SoundMath.BackAmount(forward, to) * e.Kind.HeadShadow;
+            float occTarget = self ? 0f : e.OccTarget;
             e.Back = snap ? back : SoundMath.Smooth(e.Back, back, dt, s.ShadowSmoothing);
-            e.Occ = snap ? e.OccTarget : SoundMath.Smooth(e.Occ, e.OccTarget, dt, s.OcclusionAttack, s.OcclusionRelease);
+            e.Occ = snap ? occTarget : SoundMath.Smooth(e.Occ, occTarget, dt, s.OcclusionAttack, s.OcclusionRelease);
 
             float cutoff = SoundMath.AirCutoff(to.magnitude, e.Kind.Air) * Mathf.Lerp(1f, s.ShadowCutoff, e.Back);
             cutoff *= Mathf.Lerp(1f, s.OcclusionCutoff, e.Occ);
             e.Filter.cutoffFrequency = Mathf.Clamp(cutoff, 10f, SoundMath.MaxCutoff);
             e.Gain = SoundMath.DbToGain(-s.ShadowDb * e.Back - s.OcclusionDb * e.Occ);
             e.Source.volume = e.External ? e.Volume : e.Volume * e.Gain;
+        }
+
+        // In the own body: flat (2D, no spatializer); out of it: the kind's 3D and HRTF again.
+        private static void SetSelf(AudioSource source, SoundKind kind, bool on)
+        {
+            if (on)
+            {
+                Selfed.Add(source);
+            }
+            else
+            {
+                Selfed.Remove(source);
+                source.spatialBlend = 1f;
+            }
+
+            Spatialize(source, kind);
         }
 
         private Transform? ResolveListener()
@@ -533,6 +585,7 @@ namespace Rubickanov.Audio
             public bool Ticks;
             public bool Occludes;
             public bool External;
+            public bool Self;
         }
     }
 }

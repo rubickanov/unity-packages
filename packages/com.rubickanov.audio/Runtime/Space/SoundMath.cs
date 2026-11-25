@@ -137,6 +137,20 @@ namespace Rubickanov.Audio
             return source + radius * (Mathf.Cos(angle) * side + Mathf.Sin(angle) * up);
         }
 
+        /// <summary>
+        /// The source is inside the listener's own body: within radius across, from below under the ears to above over
+        /// them (toSource: source minus ears). Once in, it leaves only a quarter further out, so it does not flicker on
+        /// the edge. radius 0: never.
+        /// </summary>
+        public static bool InBody(Vector3 toSource, float radius, float below, float above, bool wasIn = false)
+        {
+            if (radius <= 0f) return false;
+            float grow = wasIn ? 1.25f : 1f;
+            float r = radius * grow;
+            return toSource.x * toSource.x + toSource.z * toSource.z < r * r
+                && toSource.y > -below * grow && toSource.y < above * grow;
+        }
+
         public static float DbToGain(float db) => Mathf.Pow(10f, db / 20f);
 
         /// <summary>One-pole step towards target: 63 % of the way after tau seconds, never past it.</summary>

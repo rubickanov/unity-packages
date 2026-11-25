@@ -203,5 +203,34 @@ namespace Rubickanov.Audio.Tests
             Assert.IsFalse(b.bypassReverbZones);
             CollectionAssert.DoesNotContain(SoundSpace.Strays(), a);
         }
+
+        [Test]
+        public void Tick_SourceAtTheOwnFeet_HeardFlatUntilItLeavesTheBody()
+        {
+            var kind = Kind(occlusion: true, headShadow: 1f);
+            _space.Blocked = (_, _, _) => 1f;
+            AudioSource step = Source(new Vector3(0.2f, -1.6f, 0.1f));
+            var h = _space.Add(step, kind);
+
+            Assert.AreEqual(0f, step.spatialBlend, "own feet: 2D");
+            Assert.AreEqual(1f, _space.GainOf(h), 1e-4f, "no occlusion inside the own body");
+
+            step.transform.position = new Vector3(0f, -1.6f, 1f);
+            _space.Tick(0.02f);
+            Assert.AreEqual(0f, step.spatialBlend, "a quarter past the edge still the body");
+
+            step.transform.position = new Vector3(0f, -1.6f, 3f);
+            _space.Tick(0.02f);
+            Assert.AreEqual(1f, step.spatialBlend, "out of the body: 3D again");
+        }
+
+        [Test]
+        public void Add_SourceOffToTheSide_StaysThreeD()
+        {
+            AudioSource friend = Source(new Vector3(1.5f, -0.2f, 0f));
+            _space.Add(friend, Kind(occlusion: false, headShadow: 1f));
+
+            Assert.AreEqual(1f, friend.spatialBlend);
+        }
     }
 }
