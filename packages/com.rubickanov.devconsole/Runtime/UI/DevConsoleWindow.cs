@@ -14,7 +14,8 @@ namespace Rubickanov.DevConsole
     public sealed class DevConsoleWindow : MonoBehaviour
     {
         private const string InputControlName = "DevConsoleInput";
-        private const int MaxSuggestions = 10;
+        private const int MaxSuggestions = 500;
+        private const int VisibleSuggestions = 10;
         private static readonly int LogSelectionHint = "DevConsoleLogSelection".GetHashCode();
 
         private static DevConsoleWindow? _instance;
@@ -87,6 +88,7 @@ namespace Rubickanov.DevConsole
         private readonly List<string> _suggestions = new();
         private readonly List<string?> _suggestionDescriptions = new();
         private int _suggestionIndex = -1;
+        private int _suggestionFirst;
         private bool _applySuggestionRequested;
         private bool _pendingComplete;
 
@@ -312,7 +314,8 @@ namespace Rubickanov.DevConsole
             const float inputRowHeight = 28f;
             const float acRowHeight = 18f;
             int sugCount = _suggestions.Count;
-            float acHeight = sugCount > 0 ? sugCount * acRowHeight + 4f : 0f;
+            int sugRows = Mathf.Min(sugCount, VisibleSuggestions) + (sugCount > VisibleSuggestions ? 1 : 0);
+            float acHeight = sugCount > 0 ? sugRows * acRowHeight + 4f : 0f;
             float logHeight = Mathf.Max(0f, consoleHeight - acHeight - inputRowHeight);
 
             GUI.DrawTexture(new Rect(0, 0, Screen.width, consoleHeight), _consoleBgTex!);
@@ -767,10 +770,19 @@ namespace Rubickanov.DevConsole
 
             var e = Event.current;
 
-            GUI.DrawTexture(new Rect(0, y, Screen.width, totalHeight), _acBgTex!);
+            var area = new Rect(0, y, Screen.width, totalHeight);
+            GUI.DrawTexture(area, _acBgTex!);
 
+            if (e.type == EventType.ScrollWheel && area.Contains(e.mousePosition))
+            {
+                _suggestionFirst = SuggestionScroll.Clamp(_suggestionFirst + (e.delta.y > 0 ? 3 : -3),
+                    _suggestions.Count, VisibleSuggestions);
+                e.Use();
+            }
+
+            int last = Mathf.Min(_suggestions.Count, _suggestionFirst + VisibleSuggestions);
             float rowY = y + 2f;
-            for (int i = 0; i < _suggestions.Count; i++)
+            for (int i = _suggestionFirst; i < last; i++)
             {
                 var rowRect = new Rect(0, rowY, Screen.width, rowHeight);
 
@@ -797,6 +809,10 @@ namespace Rubickanov.DevConsole
                 rowY += rowHeight;
             }
 
+            if (_suggestions.Count > VisibleSuggestions)
+                GUI.Label(new Rect(10, rowY, Screen.width - 20, rowHeight),
+                    $"{_suggestionFirst + 1}–{last} of {_suggestions.Count}", _acDescStyle);
+
             // 1px accent border along the bottom edge of the dropdown.
             GUI.DrawTexture(new Rect(0, y + totalHeight - 1f, Screen.width, 1f), _acBorderTex!);
         }
@@ -805,6 +821,7 @@ namespace Rubickanov.DevConsole
         {
             _suggestions.Clear();
             _suggestionIndex = 0;
+            _suggestionFirst = 0;
 
             if (string.IsNullOrEmpty(input))
             {
@@ -828,6 +845,7 @@ namespace Rubickanov.DevConsole
             else if (index >= _suggestions.Count) index = 0;
 
             _suggestionIndex = index;
+            _suggestionFirst = SuggestionScroll.Follow(_suggestionFirst, index, _suggestions.Count, VisibleSuggestions);
         }
 
         private void ApplySelectedSuggestion()
@@ -851,6 +869,7 @@ namespace Rubickanov.DevConsole
         {
             _suggestions.Clear();
             _suggestionIndex = -1;
+            _suggestionFirst = 0;
         }
 
         // ── Input ───────────────────────────────────────────────────

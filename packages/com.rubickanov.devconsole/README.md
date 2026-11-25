@@ -70,6 +70,8 @@ public static class CheatCommands
 
 In the input line, **Enter** runs the line as typed, **Tab** completes the highlighted suggestion, **Up** / **Down**
 move through the suggestions (or the history when there are none), and **Esc** hides the suggestions, then closes.
+The dropdown shows ten rows of the whole list: moving past the last row, or the mouse wheel, scrolls it, and a
+footer row says which part is shown ("11–20 of 45").
 
 ## Usage
 
