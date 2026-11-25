@@ -5,7 +5,8 @@ using UnityEngine;
 namespace Rubickanov.Characters.Netcode
 {
     /// <summary>
-    /// Plays a character's snapshots back a little behind real time, interpolating between them.
+    /// Plays a character's snapshots back a little behind real time, interpolating between them; past the newest
+    /// (a late or lost snapshot) it carries the body on at its last velocity for a moment, then holds it.
     /// Events fire when playback reaches the step they happened on, so they stay in sync with the pose.
     /// A pose sent in a frame part's space (e.g. a vehicle's deck) is played back in that space and put on this
     /// machine's copy of it; the game's parts play when playback reaches their snapshot.
@@ -24,6 +25,9 @@ namespace Rubickanov.Characters.Netcode
         private const double MaxAhead = 0.5;
         // The error is smoothed over this long, s, so the snapshots' spacing does not wobble the rate.
         private const float ErrorSmoothing = 0.1f;
+        // Starved (playback past the newest snapshot: a late or lost one), the body carries on at its last velocity
+        // for at most this long, s, then holds: no freeze on every late packet, no run far off on a stalled stream.
+        private const float MaxCarry = 0.1f;
 
         public CharacterMotion Motion { get; private set; }
 
@@ -69,6 +73,9 @@ namespace Rubickanov.Characters.Netcode
         private readonly List<CharacterNetSnapshot> _buffer = new();
         private double _playback;
         private float _error;
+        // The last interpolated velocity, in the space it was shown in, carried on when starved.
+        private Vector3 _carry;
+        private ICharacterSpace _carrySpace;
         private bool _started;
         private int _applied = -1;
         private bool _grounded;
@@ -171,15 +178,26 @@ namespace Rubickanov.Characters.Netcode
             }
 
             // Into a get-up the owner stood the capsule somewhere new: held, then set there as the get-up starts.
-            if (to.Time <= from.Time || _playback <= from.Time || to.GetUps != from.GetUps)
+            if (to.Time <= from.Time && _playback > from.Time && _carry != Vector3.zero && space == _carrySpace
+                && !_seated && hasState)
+            {
+                // Starved: carried on along the last velocity a little, as the owner most likely still moves.
+                float carried = Mathf.Min((float)(_playback - from.Time), MaxCarry);
+                position = fromPosition + _carry * carried;
+                rotation = fromRotation;
+                velocity = _playback - from.Time <= MaxCarry ? _carry : Vector3.zero;
+            }
+            else if (to.Time <= from.Time || _playback <= from.Time || to.GetUps != from.GetUps)
             {
                 position = fromPosition;
                 rotation = fromRotation;
+                _carry = Vector3.zero;
             }
             else if (Vector3.Distance(fromPosition, toPosition) > _teleportDistance)
             {
                 position = fromPosition;
                 rotation = fromRotation;
+                _carry = Vector3.zero;
             }
             else
             {
@@ -188,6 +206,8 @@ namespace Rubickanov.Characters.Netcode
                 rotation = Quaternion.Slerp(fromRotation, toRotation, t);
                 aim = Vector3.Slerp(from.Aim, to.Aim, t);
                 velocity = (toPosition - fromPosition) / (float)(to.Time - from.Time);
+                _carry = velocity;
+                _carrySpace = space;
             }
 
             Space = space;

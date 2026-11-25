@@ -137,6 +137,53 @@ namespace Rubickanov.Characters.Netcode.Tests
             }
         }
 
+        [Test]
+        public void Update_SnapshotsStopForAMoment_CarriesOnWithoutAStall()
+        {
+            var body = new GameObject("RemoteBody").transform;
+            try
+            {
+                var remote = new RemoteCharacterMotion(body, 0.1f, 5f);
+                const float dt = 1f / 144;
+                double sent = 0;
+                float slowest = float.PositiveInfinity, fastest = 0f, worstError = 0f;
+                Vector3 last = Vector3.zero;
+                for (double now = 0; now < 5; now += dt)
+                {
+                    while (sent <= now)
+                    {
+                        // From 3 s the owner's next five snapshots (about 170 ms) are lost.
+                        if (sent < 3 || sent >= 3 + 5 * SendInterval)
+                        {
+                            remote.Add(Snapshot(sent));
+                        }
+
+                        sent += SendInterval;
+                    }
+
+                    remote.Update(dt);
+                    if (now > 1)
+                    {
+                        float speed = Vector3.Distance(body.position, last) / dt;
+                        slowest = Mathf.Min(slowest, speed);
+                        fastest = Mathf.Max(fastest, speed);
+                        worstError = Mathf.Max(worstError, Vector3.Distance(body.position, PathAt(remote.Playback)));
+                    }
+
+                    last = body.position;
+                }
+
+                TestContext.WriteLine($"shown speed {slowest:F2}-{fastest:F2} m/s (moving at {Speed}), off the path " +
+                                      $"{worstError * 100:F1} cm at most");
+                Assert.That(slowest, Is.GreaterThan(Speed * 0.5f), "The copy does not freeze while the snapshots are late.");
+                Assert.That(fastest, Is.LessThan(Speed * 1.6f), "Nor rush on when they come again.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(body.gameObject);
+            }
+        }
+
         private static CharacterNetSnapshot Snapshot(double time) => new()
         {
             Time = time,

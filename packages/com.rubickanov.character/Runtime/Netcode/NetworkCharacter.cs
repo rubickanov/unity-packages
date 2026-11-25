@@ -359,7 +359,16 @@ namespace Rubickanov.Characters.Netcode
         /// As <see cref="Knockdown(Vector3, Vector3)"/>, naming the network object that struck it: the machine that
         /// simulates the fall raises <see cref="KnockedBy"/> with it, so the two can pass through each other there.
         /// </summary>
-        public void Knockdown(Vector3 impulse, Vector3 point, ulong striker)
+        public void Knockdown(Vector3 impulse, Vector3 point, ulong striker) => Knockdown(impulse, point, striker, 0f);
+
+        /// <summary>
+        /// As <see cref="Knockdown(Vector3, Vector3, ulong)"/>, decided on another machine against this character as
+        /// it was drawn there (a delay old): above zero, the machine that simulates the fall checks
+        /// <paramref name="point"/> against the body as it is there and drops the knock when no bone is within
+        /// <paramref name="slack"/> m of it, so the body is not knocked by what it saw miss. Not on a moving
+        /// platform, which each machine draws at its own time.
+        /// </summary>
+        public void Knockdown(Vector3 impulse, Vector3 point, ulong striker, float slack)
         {
             if (!IsSpawned)
             {
@@ -368,7 +377,7 @@ namespace Rubickanov.Characters.Netcode
 
             if (!SimulatesRagdoll)
             {
-                KnockdownRpc(impulse, point, striker, RpcTarget.Single(RagdollSimulator, RpcTargetUse.Temp));
+                KnockdownRpc(impulse, point, striker, slack, RpcTarget.Single(RagdollSimulator, RpcTargetUse.Temp));
             }
             else if (_ragdoll != null)
             {
@@ -871,7 +880,7 @@ namespace Rubickanov.Characters.Netcode
 
         // Reliable: a hit must not be lost. The ragdoll's simulator simulates it wherever the character is by now.
         [Rpc(SendTo.SpecifiedInParams)]
-        private void KnockdownRpc(Vector3 impulse, Vector3 point, ulong striker, RpcParams rpc)
+        private void KnockdownRpc(Vector3 impulse, Vector3 point, ulong striker, float slack, RpcParams rpc)
         {
             if (_ragdoll == null)
             {
@@ -880,13 +889,49 @@ namespace Rubickanov.Characters.Netcode
 
             if (SimulatesRagdoll)
             {
+                if (slack > 0f && Missed(point, slack, out float off))
+                {
+                    Log.Info($"{name}: knock from client {rpc.Receive.SenderClientId} dropped: {off:0.00} m from the body " +
+                             $"here, over {slack:0.00}");
+                    return;
+                }
+
                 Knock(impulse, point, striker);
             }
             else if (RagdollSimulator != rpc.Receive.SenderClientId)
             {
                 // Handed on meanwhile: on to the machine that simulates it now.
-                KnockdownRpc(impulse, point, striker, RpcTarget.Single(RagdollSimulator, RpcTargetUse.Temp));
+                KnockdownRpc(impulse, point, striker, slack, RpcTarget.Single(RagdollSimulator, RpcTargetUse.Temp));
             }
+        }
+
+        // An upright body, off any moving platform, with no bone segment within slack of the point.
+        private bool Missed(Vector3 point, float slack, out float off)
+        {
+            off = 0f;
+            if (_ragdoll.State != BodyState.Upright || Character == null || Character.Motor.AttachedRigidbody != null)
+            {
+                return false;
+            }
+
+            float nearest = float.PositiveInfinity;
+            RagdollBone[] bones = _ragdoll.Bones;
+            for (int i = 0; i < bones.Length; i++)
+            {
+                if (bones[i] == null || bones[i].Visible == null)
+                {
+                    continue;
+                }
+
+                Vector3 at = bones[i].Visible.position;
+                Vector3 from = bones[i].Parent != null && bones[i].Parent.Visible != null ? bones[i].Parent.Visible.position : at;
+                Vector3 segment = at - from;
+                float t = segment.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector3.Dot(point - from, segment) / segment.sqrMagnitude) : 0f;
+                nearest = Mathf.Min(nearest, Vector3.Distance(point, from + segment * t));
+            }
+
+            off = nearest;
+            return !float.IsPositiveInfinity(nearest) && nearest > slack;
         }
 
         // The lent body went down on its simulator.

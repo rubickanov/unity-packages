@@ -204,9 +204,13 @@ behind (`Remote`, a `RemoteCharacterMotion` that drives the animator) and fire t
 Playback is a clock aimed at the newest snapshot less the delay (`Remote.Lead` is how far that snapshot is ahead of it):
 near the aim it drifts back at most 10 % faster or slower, past half a delay behind it catches up up to 50 % faster, and
 past 0.25 s behind (or 0.5 s ahead) it jumps, so a replica that fell behind in a hitch shows a fall on time again within
-about half a second.
+about half a second. Past the newest snapshot (a late or lost one) the body carries on at its last velocity for up to
+0.1 s, then holds, so a late packet does not freeze the replica and send it rushing after.
 While the ragdoll is the body, its bones go too (`RagdollSnapshot`, 72 B per step, played by `RemoteRagdoll` on the same
-clock, or a ragdoll frame's, below). `Knockdown(impulse, point)` works on any machine: a non-owner sends it to the owner (reliable). `Knockdown(impulse, point, striker)` names the striker's `NetworkObjectId`: the machine that simulates the fall raises `KnockedBy(striker)` there, so a game can let the fall pass through the striker's replica, which shows the hit up to a round trip later. Ownership of a
+clock, or a ragdoll frame's, below). `Knockdown(impulse, point)` works on any machine: a non-owner sends it to the owner (reliable). `Knockdown(impulse, point, striker)` names the striker's `NetworkObjectId`: the machine that simulates the fall raises `KnockedBy(striker)` there, so a game can let the fall pass through the striker's replica, which shows the hit up to a round trip later. `Knockdown(impulse, point, striker, slack)` is for a hit decided
+against this character's replica, a delay old: the simulating machine drops it (logged) when no bone of the upright body
+it draws is within `slack` m of `point`, so a player is not floored by a hit it saw miss; not checked on a moving
+platform (`Motor.AttachedRigidbody`), which machines draw at different times. Ownership of a
 character is fixed: neither spawn order nor despawn handles an owner change.
 
 What a snapshot carries is what the package simulates: 55 B written field by field — time (f64), position, rotation, aim,
