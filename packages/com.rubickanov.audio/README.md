@@ -378,7 +378,7 @@ The mixer Compressor has no lookahead and reads sample peaks only, so loud sums 
 - cost (CoreCLR, loud stereo at 48 kHz): ~0.7 % of a core; quiet blocks ~0.
 
 ```csharp
-var audio = new UnityAudioService(config);           // config.Limiter: Enabled, CeilingDb -1, LookaheadMs 1.5, ReleaseMs 100
+var audio = new UnityAudioService(config);           // config.Limiter: Enabled, CeilingDb -1, LookaheadMs 1.5, ReleaseMs 100, GainDb 0
 float cut = audio.Limiter?.TakeReductionDb() ?? 0f;  // deepest gain cut since the last ask, dB
 audio.LimiterOn = false;                             // A/B; holds for listeners found later
 ```
@@ -494,6 +494,7 @@ foreach (var (param, volume) in settings.Volumes)
 - **3.5.3 pins Unity's spread state** — `MinSpread` everywhere, the scene sweep and the anchor voice (see «Binaural (HRTF)»), so the HRTF level no longer moves 3 dB with the last sound played; kind-less sources (an engine on its own curve) can go on HRTF too (`SourceSetup.Binaural`, `SoundSpace.ShapeBinaural`).
 - **3.5.4 stays quiet with audio off** — `OutputLimiter` reads the rate from `AudioSettings.GetConfiguration()`, 0 in a project with Unity's audio disabled, where `outputSampleRate` logs an error into every test that enters Play.
 - **3.6.0 hears the own body flat** — a source inside the listener's body column (`SelfRadius`, `SelfBelow`, `SelfAbove`, `SoundMath.InBody`) plays 2D without HRTF, panning, shadow or occlusion, and back in 3D once it leaves it.
+- **3.6.1 sets the overall level at the output** — `OutputLimiterSettings.GainDb`: a gain on the whole mix just before the true-peak limiter, so a game's loudness goes up with its peaks caught by the lookahead (the reverb-zone wet, summed after it, is not raised).
 - **3.5.0 is additive** — `Binaural` is off until a game starts it, and `SoundKind.Binaural` is false by default: nothing changes for a game that does neither.
 - **3.4.0 is additive** — the old API (`SoundConfig`, `PlaySFX*`, string loop slots) behaves as before except the pool rank of a `SoundConfig`, now `Default` + `Priority` (the same order among old sounds).
 - **3.2.0 is additive** — `IAudioService` is unchanged; nothing to migrate. Sounds without a kind and services without a space behave as in 3.1.

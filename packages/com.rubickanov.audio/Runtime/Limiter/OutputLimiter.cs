@@ -15,6 +15,8 @@ namespace Rubickanov.Audio
         public float LookaheadMs = 1.5f;
         [Tooltip("Time constant of the gain coming back after a peak, ms.")]
         public float ReleaseMs = 100f;
+        [Tooltip("Gain on the whole mix before the limiter, dB: the game's overall loudness, its peaks caught here with lookahead. Also while the limiter is off, so an A/B keeps the level.")]
+        public float GainDb;
     }
 
     /// <summary>
@@ -29,6 +31,7 @@ namespace Rubickanov.Audio
         private TruePeakLimiter? _limiter;
         private OutputLimiterSettings _settings = new();
         private volatile bool _on = true;
+        private volatile float _gain = 1f;
         private int _rate;
 
         /// <summary>The limiter in use, null before the first audio block of its rate.</summary>
@@ -57,6 +60,7 @@ namespace Rubickanov.Audio
         public void Configure(OutputLimiterSettings settings)
         {
             _settings = settings ?? new OutputLimiterSettings();
+            _gain = Mathf.Pow(10f, _settings.GainDb / 20f);
             On = _settings.Enabled;
         }
 
@@ -88,6 +92,9 @@ namespace Rubickanov.Audio
 
         private void OnAudioFilterRead(float[] data, int channels)
         {
+            float gain = _gain;
+            if (gain != 1f)
+                for (int i = 0; i < data.Length; i++) data[i] *= gain;
             if (!_on) return;
             _limiter?.Process(data, channels);
         }
