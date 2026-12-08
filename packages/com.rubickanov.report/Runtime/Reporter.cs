@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -18,7 +19,8 @@ namespace Rubickanov.Report
     /// The face of bug reports over the Sentry Unity SDK: starts and stops it with the game's values, lets each kind of
     /// error through once a session (<see cref="OnceASession"/>) with the end of the log attached, tells the game what
     /// broke (<see cref="Broke"/>, on the main thread from <see cref="Tick"/>), sends feedback and the frame rate.
-    /// Errors, exceptions and hangs reach the SDK by themselves, through Unity's log. One per app, the game's.
+    /// Errors, exceptions and hangs reach the SDK by themselves, through Unity's log. A native crash carries the log as
+    /// it was (<see cref="CrashLog"/>) and the game's files (<see cref="Carry"/>). One per app, the game's.
     /// </summary>
     public sealed class Reporter : IDisposable
     {
@@ -38,6 +40,15 @@ namespace Rubickanov.Report
         private PathScrub _scrub = PathScrub.None;
         private string _gpu;
         private string _os;
+        private string _temp;
+
+        // Files every report carries (Carry), and this start's log for a native crash; the SDK's scope holds both, so
+        // its native layer reads them at a crash.
+        private readonly List<(string Path, string Type)> _carried = new();
+        private CrashLog _crashLog;
+
+        // The scope's files this start, as the hint holds them: the attachment, its file, whether it is the crash log.
+        private readonly List<(SentryAttachment Attachment, string Path, bool CrashLog)> _scoped = new();
 
         private ReportProblem? _last;
         private volatile bool _on;
@@ -120,6 +131,22 @@ namespace Rubickanov.Report
 
             _on = true;
             UnitySdk.ConfigureScope(scope => scope.User = new SentryUser { Id = start.UserId });
+            _crashLog = CrashLog.Open(Path.Combine(FilesDir(start), "log.txt"), _config.LogTailBytes, _scrub);
+            if (_crashLog != null)
+            {
+                Scope(_crashLog.Path, "text/plain", true);
+            }
+
+            (string Path, string Type)[] carried;
+            lock (_lock)
+            {
+                carried = _carried.ToArray();
+            }
+
+            foreach ((string path, string type) in carried)
+            {
+                Scope(path, type);
+            }
             foreach (KeyValuePair<string, string> tag in start.Tags)
             {
                 _tags[tag.Key] = tag.Value;
@@ -146,6 +173,13 @@ namespace Rubickanov.Report
             _on = false;
             _stopped = true;
             UnitySdk.Close();
+            lock (_lock)
+            {
+                _scoped.Clear();
+            }
+
+            _crashLog?.Dispose();
+            _crashLog = null;
             Log.Info("Off");
         }
 
@@ -172,6 +206,41 @@ namespace Rubickanov.Report
                 UnitySdk.SetTag(key, value);
             }
         }
+
+        /// <summary>
+        /// A file on disk every report from now on carries, as it is when the report goes, under the file's own name:
+        /// errors, feedback and native crashes (the crash handler reads it). The game keeps it current; while it is
+        /// missing, reports go without it. Once per path.
+        /// </summary>
+        public void Carry(string path, string type)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            lock (_lock)
+            {
+                foreach ((string Path, string Type) each in _carried)
+                {
+                    if (each.Path == path)
+                    {
+                        return;
+                    }
+                }
+
+                _carried.Add((path, type));
+            }
+
+            if (_on)
+            {
+                Scope(path, type);
+            }
+        }
+
+        /// <summary>The folder of the report's own files (the log for a native crash) for <paramref name="start"/>.</summary>
+        public string FilesDir(ReportStart start) =>
+            Path.Combine(string.IsNullOrEmpty(start?.CacheDir) ? Path.Combine(_temp ?? Path.GetTempPath(), "report") : start.CacheDir, "files");
 
         /// <summary>A message of level info, a kind of its own each call: proof that reports reach Sentry.</summary>
         public SentryId Test(string text) => _on ? UnitySdk.CaptureMessage(text, SentryLevel.Info) : SentryId.Empty;
@@ -308,6 +377,7 @@ namespace Rubickanov.Report
                 if (hint != null)
                 {
                     AttachLog(hint);
+                    Settle(hint);
                 }
             }
             catch (Exception)
@@ -336,6 +406,10 @@ namespace Rubickanov.Report
             try
             {
                 Anonymise(evt);
+                if (hint != null)
+                {
+                    Settle(hint);
+                }
             }
             catch (Exception)
             {
@@ -439,6 +513,41 @@ namespace Rubickanov.Report
             _scrub = new PathScrub(Application.persistentDataPath, Application.dataPath, home);
             _gpu = SystemInfo.graphicsDeviceName;
             _os = SystemInfo.operatingSystem;
+            _temp = Application.temporaryCachePath;
+        }
+
+        // A file in the SDK's scope: every managed event gets it in its hint, the native layer reads it at a crash.
+        private void Scope(string path, string type, bool crashLog = false)
+        {
+            var attachment = new SentryAttachment(AttachmentType.Default, new FileAttachmentContent(path), Path.GetFileName(path), type);
+            lock (_lock)
+            {
+                _scoped.Add((attachment, path, crashLog));
+            }
+
+            UnitySdk.ConfigureScope(scope => scope.AddAttachment(attachment));
+        }
+
+        // The scope's files as a managed report takes them: the log for a native crash out (the end of Unity's own log,
+        // which has the engine's lines too, stands for it), files that are missing now out.
+        private void Settle(SentryHint hint)
+        {
+            var drop = new List<SentryAttachment>();
+            lock (_lock)
+            {
+                foreach ((SentryAttachment attachment, string path, bool crashLog) in _scoped)
+                {
+                    if (crashLog || !File.Exists(path))
+                    {
+                        drop.Add(attachment);
+                    }
+                }
+            }
+
+            foreach (SentryAttachment each in drop)
+            {
+                hint.Attachments.Remove(each);
+            }
         }
 
         /// <summary>
@@ -448,7 +557,22 @@ namespace Rubickanov.Report
         public List<Func<FeedbackFile?>> FeedbackFiles { get; } = new();
 
         /// <summary>The names of the files a feedback would carry now, sent or not (a dry send).</summary>
-        public List<string> FeedbackNames(byte[] shot) => NamesOf(FeedbackHint(shot));
+        public List<string> FeedbackNames(byte[] shot)
+        {
+            List<string> names = NamesOf(FeedbackHint(shot));
+            lock (_lock)
+            {
+                foreach ((string path, string _) in _carried)
+                {
+                    if (File.Exists(path))
+                    {
+                        names.Add(Path.GetFileName(path));
+                    }
+                }
+            }
+
+            return names;
+        }
 
         private SentryHint FeedbackHint(byte[] shot)
         {

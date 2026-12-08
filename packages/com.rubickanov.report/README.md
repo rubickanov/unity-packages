@@ -1,7 +1,8 @@
 # Report
 
 Bug reports over the Sentry Unity SDK: errors, exceptions, hangs and native crashes once a session each, the end of the
-log attached, a player's feedback with the moment's screenshot, the frame rate as metrics; no IP, no machine name.
+log attached (to a native crash too), the game's own files on every report, a player's feedback with the moment's
+screenshot, the frame rate as metrics; no IP, no machine name.
 
 ## Dependencies
 
@@ -31,7 +32,7 @@ game's report window ──Moment.Take──► JPEG ──Reporter.SendFeedback
 |---|---|---|
 | `Rubickanov.Report.Runtime` | all | `Reporter` and its parts |
 | `Rubickanov.Report.Editor` | Editor | `SentryOptionsSetup`: the options fields the reporter relies on, for the game's builder |
-| `Rubickanov.Report.Tests` | Editor | fingerprints, dedupe and cap, log tail scrub, feedback link, start rule |
+| `Rubickanov.Report.Tests` | Editor | fingerprints, dedupe and cap, log tail scrub, crash log, feedback link, start rule |
 
 ## Core Concepts
 
@@ -47,6 +48,12 @@ game's report window ──Moment.Take──► JPEG ──Reporter.SendFeedback
   and save folders (the user name sits in them) become `~` (`PathScrub`) in the log tail, every breadcrumb, the
   error line and exception texts.
 - **Busy.** `Reporter.Busy(true)` while a scene loads: a hang then is dropped.
+- **A native crash carries the log and the game's files.** `BeforeSend` never sees a native crash, so the files go
+  through the SDK's scope, which the SDK syncs to sentry-native (Windows, Linux): the crash handler reads them as the
+  game dies. While on, `CrashLog` writes Unity's log, scrubbed like the tail, to `<CacheDir>/files/log.txt` (kept near
+  its last `LogTailBytes`, every line handed to the system at once); `Reporter.Carry(path, type)` adds a game file (a
+  save) kept current by the game. A managed report gets the scope's files too: `BeforeSend` (and the feedback's) drops
+  the crash log there (the tail of Unity's own log stands for it) and any file missing at that moment.
 
 ## Quick Start
 
@@ -90,6 +97,9 @@ if (result == SendResult.Queued) result = await reporter.Resend(id);
 
 // Extra files on every feedback.
 reporter.FeedbackFiles.Add(() => new FeedbackFile("bench.json", Encoding.UTF8.GetBytes(json), "application/json"));
+
+// A file on every error, feedback and native crash, read as it goes: the game keeps it current on disk.
+reporter.Carry(Path.Combine(reporter.FilesDir(start), "save.zip"), "application/zip");
 
 reporter.Stop();                                    // the player turned reports off
 ```
