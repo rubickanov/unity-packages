@@ -13,8 +13,12 @@ namespace Rubickanov.Save.Tests.Data
         public void WriteRead_EdgeNumbers_ComeBackBitForBit()
         {
             long[] longs = { long.MinValue, long.MaxValue, 76561198000000000L, 0, -1 };
-            double[] doubles = { BitConverter.Int64BitsToDouble(long.MinValue), double.Epsilon, 1e300, -1e-300, double.MaxValue, 0.1, 1.0 / 3, 2.5, 1e15 + 0.5 };
-            float[] floats = { float.MaxValue, float.Epsilon, 0.1f, BitConverter.Int32BitsToSingle(int.MinValue), 1f / 3, 16777216f };
+            // The smallest normal numbers, not Epsilon: the Unity 6 editor's main thread flushes subnormals to zero
+            // (FTZ/DAZ), so the runtime itself cannot hold them.
+            double minNormal = BitConverter.Int64BitsToDouble(0x0010000000000000L);
+            float minNormalSingle = BitConverter.Int32BitsToSingle(0x00800000);
+            double[] doubles = { BitConverter.Int64BitsToDouble(long.MinValue), minNormal, 1e300, -1e-300, double.MaxValue, 0.1, 1.0 / 3, 2.5, 1e15 + 0.5 };
+            float[] floats = { float.MaxValue, minNormalSingle, 0.1f, BitConverter.Int32BitsToSingle(int.MinValue), 1f / 3, 16777216f };
             SaveNode tree = SaveNode.NewObject();
             tree["longs"] = Array(longs, SaveNode.Of);
             tree["doubles"] = Array(doubles, SaveNode.Of);
@@ -42,7 +46,7 @@ namespace Rubickanov.Save.Tests.Data
             }
 
             Assert.That(SaveJson.Write(read), Is.EqualTo(text), "read and written again, the text is the same");
-            Assert.That(text, Does.Contain("\"floats\": [3.4028235E+38, 1.4013E-45, 0.1, -0.0, 0.33333334, 16777216]"),
+            Assert.That(text, Does.Contain("\"floats\": [3.4028235E+38, 1.1754944E-38, 0.1, -0.0, 0.33333334, 16777216]"),
                 "a float has its fewest digits");
         }
 
