@@ -84,6 +84,16 @@ namespace Rubickanov.Log
         }
 
 #if UNITY_EDITOR
+        // The skin read on the main thread at load: a channel's first line may come from a worker thread,
+        // where EditorGUIUtility throws.
+        private static volatile bool _darkSkin = true;
+
+        [UnityEditor.InitializeOnLoadMethod]
+        private static void ReadSkin()
+        {
+            _darkSkin = UnityEditor.EditorGUIUtility.isProSkin;
+        }
+
         // The same colour for a channel every time, from its name, light on the dark skin and dark on the light.
         private static string ColorOf(string name)
         {
@@ -93,7 +103,7 @@ namespace Rubickanov.Log
                 hash = (hash ^ char.ToLowerInvariant(c)) * 16777619;
             }
 
-            bool dark = UnityEditor.EditorGUIUtility.isProSkin;
+            bool dark = _darkSkin;
             Color color = Color.HSVToRGB(hash % 360 / 360f, dark ? 0.45f : 0.8f, dark ? 0.95f : 0.6f);
             return ColorUtility.ToHtmlStringRGB(color);
         }

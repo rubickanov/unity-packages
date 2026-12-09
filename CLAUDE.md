@@ -8,7 +8,7 @@ Monorepo of personal reusable Unity packages under `packages/com.rubickanov.*`. 
 
 ### Packages
 
-Versions: `app` `1.0.0`, `audio` `3.5.4`, `log` `1.3.0`, `ui` `4.1.0`, `devconsole` `5.2.0`, `save` `1.3.0`, `input` `1.2.0`, `kinematics` `1.0.0`, `character` `5.4.0`, `settings` `1.2.0`, `report` `1.1.0`:
+Versions: `app` `1.0.0`, `audio` `3.5.4`, `log` `1.3.1`, `ui` `4.1.0`, `devconsole` `5.2.0`, `save` `1.3.0`, `input` `1.2.0`, `kinematics` `1.0.0`, `character` `5.4.0`, `settings` `1.2.0`, `report` `1.1.0`:
 
 | Package | Purpose |
 |---|---|

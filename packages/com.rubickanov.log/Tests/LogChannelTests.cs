@@ -248,6 +248,16 @@ namespace Rubickanov.Log.Tests
         }
 
         [Test]
+        public void Info_FirstLineFromWorkerThread_DoesNotThrow()
+        {
+            LogChannel course = NewChannel();
+
+            Task worker = Task.Run(() => course.Info($"from a worker"));
+
+            Assert.DoesNotThrow(() => worker.Wait());
+        }
+
+        [Test]
         public void LevelFor_ChannelNotNamed_FallsBackToStar()
         {
             var levels = new Dictionary<string, LogLevel>(StringComparer.OrdinalIgnoreCase);
