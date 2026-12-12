@@ -12,6 +12,12 @@ namespace Rubickanov.Characters
         [Tooltip("Parameter is local planar velocity in m/s: X is right, Y is forward. " +
                  "Set thresholds to the speed each clip actually moves at.")]
         public MixerTransition2D Locomotion = new();
+        [Tooltip("Optional. Locomotion's idle (its child at 0, 0) imported again with Mirror. About half the "
+                 + "characters stand on it, so a crowd does not stand as one.")]
+        public AnimationClip IdleMirrored;
+        [Tooltip("Each character's idle plays up to this share faster or slower, and the loops start from a random "
+                 + "phase, so bodies standing together do not breathe in step. 0: all alike.")]
+        [Range(0, 0.3f)] public float IdleRateSpread = 0.06f;
         [Tooltip("How quickly the mixer parameter follows velocity. 0 follows it instantly.")]
         [Min(0)] public float ParameterSharpness = 12f;
 
@@ -66,6 +72,11 @@ namespace Rubickanov.Characters
         [Header("Air")]
         [Tooltip("Optional. Picked by planar speed in m/s before the jump; play once, then Fall takes over.")]
         public ThresholdClip[] Jumps = { };
+        [Tooltip("A jump within this many seconds of the last landing takes the other side from the jump before: "
+                 + "its clip's Mirrored, then Animation again, so hops in a row change legs. A later jump starts "
+                 + "from the side whose Lead matches the feet shown (else Animation). The landing after a mirrored "
+                 + "jump plays its Mirrored too. 0: hops in a row do not alternate.")]
+        [Min(0)] public float AlternateWindow = 1f;
         [Tooltip("Airborne loop.")]
         public ClipTransition Fall = new();
         [Tooltip("Optional. Airborne loop once falling fast.")]
@@ -197,6 +208,22 @@ namespace Rubickanov.Characters
         }
     }
 
+    public static class ThresholdClipExtensions
+    {
+        /// <summary>Mirrored when asked for and valid, else Animation.</summary>
+        public static ClipTransition Side(this ThresholdClip clip, bool mirrored)
+        {
+            return mirrored && clip.Mirrored != null && clip.Mirrored.IsValid ? clip.Mirrored : clip.Animation;
+        }
+    }
+
+    public enum FootLead
+    {
+        None,
+        Left,
+        Right,
+    }
+
     /// <summary>A standing turn to either side through the same angle.</summary>
     [Serializable]
     public struct TurnClip
@@ -213,6 +240,12 @@ namespace Rubickanov.Characters
     {
         public float Threshold;
         public ClipTransition Animation;
+        [Tooltip("Optional. Animation mirrored (a humanoid clip imported again with Mirror), played in its place "
+                 + "on the other side (CharacterAnimationsConfig.AlternateWindow).")]
+        public ClipTransition Mirrored;
+        [Tooltip("Which foot is ahead on Animation's first frame (Mirrored: the other). A jump out of the alternate "
+                 + "window plays the side whose lead matches the feet shown, so it takes off from the stride it is in.")]
+        public FootLead Lead;
         [Tooltip("Optional. Planar speed in m/s the clip was animated at. Faster movement plays it faster " +
                  "so the feet do not slide.")]
         [Min(0)] public float AuthoredSpeed;

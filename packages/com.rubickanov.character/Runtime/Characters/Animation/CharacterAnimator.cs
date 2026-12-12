@@ -62,6 +62,11 @@ namespace Rubickanov.Characters
         private bool _largeFall;
         private bool _movingLand;
         private AnimancerState _land;
+        // The side of the last jump (its clips' Mirrored) and when the body last landed, for alternating hops.
+        private bool _mirrored;
+        private float _landedAt = float.NegativeInfinity;
+        // This character's idle playback rate (IdleRateSpread).
+        private float _idleRate = 1f;
         // The hold pose over each arm, on its own masked layer; null without the clip or the mask.
         private AnimancerLayer _holdRight;
         private AnimancerLayer _holdLeft;
@@ -471,11 +476,8 @@ namespace Rubickanov.Characters
             EasePoses(Time.deltaTime);
             // The motor steps at a fixed rate; smoothing here keeps the blend from stepping with it.
             CharacterMotion motion = Source.Motion;
-            if (StrideSyncs)
-            {
-                TrackReach();
-            }
-
+            // The feet shown also pick a jump's side (ThresholdClip.Lead).
+            TrackReach();
             UpdateStride(motion);
             // The mixer walks the model: with the hips turned onto the walk, the velocity in their frame.
             Vector2 target = TurnedBy(PlanarVelocity(motion), -_stride);
@@ -806,6 +808,8 @@ namespace Rubickanov.Characters
             if (_phase is Phase.Grounded or Phase.Turning or Phase.Landing
                 && _airTime >= Animations.FallDelay)
             {
+                // Walked off a ledge: no jump's side to land on, and the next hop starts afresh.
+                _mirrored = false;
                 PlayFall();
             }
             else if (_phase == Phase.Falling && !_largeFall && Animations.FallLarge.IsValid && IsLargeFall(motion))
@@ -825,7 +829,9 @@ namespace Rubickanov.Characters
             _fallSpeed = 0f;
             // Motion already includes the jump's forward boost, so pick by the smoothed speed from before it.
             // Update has not run since the jump, so it is still the ground speed.
-            ClipTransition jump = CharacterAnimationsConfig.Pick(Animations.Jumps, _moveParameter.magnitude).Animation;
+            ThresholdClip picked = CharacterAnimationsConfig.Pick(Animations.Jumps, _moveParameter.magnitude);
+            _mirrored = Time.time - _landedAt <= Animations.AlternateWindow ? !_mirrored : LeadsMirrored(picked.Lead);
+            ClipTransition jump = picked.Side(_mirrored);
             if (jump == null)
             {
                 PlayFall();
@@ -836,9 +842,23 @@ namespace Rubickanov.Characters
             state.Events(this).OnEnd ??= OnJumpEnd;
         }
 
+        // The side whose first frame has the foot ahead that is ahead now; too close to call: Animation.
+        private bool LeadsMirrored(FootLead lead)
+        {
+            const float even = 0.05f;
+            if (lead == FootLead.None || !_reachKnown || Mathf.Abs(_shownReach) < even)
+            {
+                return false;
+            }
+
+            bool leftAhead = _shownReach > 0f;
+            return leftAhead != (lead == FootLead.Left);
+        }
+
         private void OnLanded()
         {
             float fallSpeed = _fallSpeed;
+            _landedAt = Time.time;
             _airTime = 0f;
             _fallSpeed = 0f;
             if (_phase is Phase.Grounded or Phase.Turning or Phase.Swimming || IsHeld)
@@ -858,7 +878,8 @@ namespace Rubickanov.Characters
             }
             _phase = Phase.Landing;
             _landAuthoredSpeed = land.AuthoredSpeed;
-            _land = Animancer.Play(land.Animation, SwitchFade(InertiaKind.Land, land.Animation.FadeDuration));
+            ClipTransition landClip = land.Side(_mirrored);
+            _land = Animancer.Play(landClip, SwitchFade(InertiaKind.Land, landClip.FadeDuration));
             _land.Events(this).OnEnd ??= OnLandEnd;
         }
 
@@ -1205,9 +1226,14 @@ namespace Rubickanov.Characters
             // start unless stride sync picks the stance the shown pose is in.
             bool restarts = _locomotion.Weight <= 0f;
             Animancer.Play(_locomotion, fadeDuration);
-            if (restarts && StrideSyncs)
+            if (restarts)
             {
-                SyncStride();
+                // From a random phase unless stride sync finds the one the shown pose is in.
+                _locomotion.NormalizedTime = UnityEngine.Random.value;
+                if (StrideSyncs)
+                {
+                    SyncStride();
+                }
             }
         }
 
@@ -1360,12 +1386,29 @@ namespace Rubickanov.Characters
             // Speed is scaled on the whole blend so that flat and slope clips stay in step.
             var mixer = new LinearMixerState { ExtrapolateSpeed = false };
             mixer.SetGraph(Animancer.Graph);
+            float spread = Animations.IdleRateSpread;
+            _idleRate = 1f + UnityEngine.Random.Range(-spread, spread);
+            MixerTransition2D flat = Animations.Locomotion;
+            if (Animations.IdleMirrored != null && UnityEngine.Random.value < 0.5f)
+            {
+                // A copy with the idle swapped: Animancer keeps one state per transition and graph.
+                flat = new MixerTransition2D();
+                flat.CopyFrom(Animations.Locomotion);
+                for (int i = 0; i < flat.Animations.Length; i++)
+                {
+                    if (flat.Thresholds[i] == Vector2.zero)
+                    {
+                        flat.Animations[i] = Animations.IdleMirrored;
+                    }
+                }
+            }
+
             if (Animations.Downhill.IsValid)
             {
                 _downhill = (MixerState<float>)mixer.Add(Animations.Downhill, -1f);
             }
 
-            _flat = (MixerState<Vector2>)mixer.Add(Animations.Locomotion, 0f);
+            _flat = (MixerState<Vector2>)mixer.Add(flat, 0f);
             if (Animations.Uphill.IsValid)
             {
                 _uphill = (MixerState<float>)mixer.Add(Animations.Uphill, 1f);
@@ -1390,7 +1433,9 @@ namespace Rubickanov.Characters
         }
 
         // Beyond the outermost thresholds the feet would slide, so play faster to match the actual speed.
-        private float LocomotionSpeed() => MixerSpeed(_flat);
+        // The own idle rate standing, fading to 1 by the speed that counts as moving so the feet do not slide.
+        private float LocomotionSpeed() => MixerSpeed(_flat)
+                                           * Mathf.Lerp(_idleRate, 1f, _moveParameter.magnitude / Mathf.Max(Animations.TurnMaxSpeed, 0.01f));
 
         private float MixerSpeed(MixerState<Vector2> mixer)
         {
