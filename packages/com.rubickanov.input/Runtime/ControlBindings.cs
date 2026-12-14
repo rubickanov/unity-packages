@@ -95,6 +95,7 @@ namespace Rubickanov.Input
         private readonly InputBlocker _blocker;
         private readonly RebindOptions _options;
         private readonly List<RebindSlot> _slots;
+        private readonly Dictionary<RebindSlot, List<FollowerBinding>> _followers;
         private readonly Subject<Unit> _changed = new();
         private readonly CancellationTokenSource _life = new();
 
@@ -105,7 +106,15 @@ namespace Rubickanov.Input
             _blocker = blocker ?? throw new ArgumentNullException(nameof(blocker));
             _options = options ?? throw new ArgumentNullException(nameof(options));
             _slots = BuildSlots(input, options);
+            _followers = BuildFollowers(input, options, _slots);
+            foreach (RebindSlot slot in _slots)
+            {
+                Sync(slot);
+            }
         }
+
+        /// <summary>What the player may rebind, how slots follow and group.</summary>
+        public RebindOptions Options => _options;
 
         /// <summary>Every key the player may choose, keyboard's first.</summary>
         public IReadOnlyList<RebindSlot> Slots => _slots;
@@ -140,14 +149,14 @@ namespace Rubickanov.Input
 
         /// <summary>
         /// The other slot of <paramref name="slot"/>'s scheme that has <paramref name="path"/>, not counting maps
-        /// <see cref="RebindOptions.Apart"/> from its own; null for none.
+        /// <see cref="RebindOptions.Apart"/> from its own; null for none. A slot's followers count as the slot: the key
+        /// clashes if any of the one's actions is read with any of the other's.
         /// </summary>
         public RebindSlot? Holder(RebindSlot slot, string path)
         {
             foreach (RebindSlot other in _slots)
             {
-                if (other != slot && other.Scheme == slot.Scheme && Same(Current(other), path) &&
-                    !_options.AreApart(NameOf(slot.Action), NameOf(other.Action)))
+                if (other != slot && other.Scheme == slot.Scheme && Same(Current(other), path) && Clash(slot, other))
                 {
                     return other;
                 }
@@ -198,7 +207,7 @@ namespace Rubickanov.Input
         {
             foreach (RebindSlot slot in _slots)
             {
-                slot.Action.RemoveBindingOverride(slot.BindingIndex);
+                Clear(slot);
             }
 
             _changed.OnNext(Unit.Default);
@@ -211,7 +220,7 @@ namespace Rubickanov.Input
             {
                 if (slot.Scheme == scheme)
                 {
-                    slot.Action.RemoveBindingOverride(slot.BindingIndex);
+                    Clear(slot);
                 }
             }
 
@@ -269,7 +278,7 @@ namespace Rubickanov.Input
             Dictionary<string, string> keys = BindingsJson.Read(json);
             foreach (RebindSlot slot in _slots)
             {
-                slot.Action.RemoveBindingOverride(slot.BindingIndex);
+                Clear(slot);
             }
 
             foreach (KeyValuePair<string, string> key in keys)
@@ -535,15 +544,71 @@ namespace Rubickanov.Input
                    Matches(_options.MouseButtons, "<Mouse>/" + control);
         }
 
-        private static void Apply(RebindSlot slot, string path)
+        private void Apply(RebindSlot slot, string path)
         {
-            if (Same(path, slot.Binding.path))
+            Override(slot.Action, slot.BindingIndex, path);
+            Sync(slot);
+        }
+
+        private void Clear(RebindSlot slot)
+        {
+            slot.Action.RemoveBindingOverride(slot.BindingIndex);
+            Sync(slot);
+        }
+
+        // The slot's followers take its key.
+        private void Sync(RebindSlot slot)
+        {
+            if (!_followers.TryGetValue(slot, out List<FollowerBinding>? followers))
             {
-                slot.Action.RemoveBindingOverride(slot.BindingIndex);
+                return;
+            }
+
+            string path = Current(slot);
+            foreach (FollowerBinding follower in followers)
+            {
+                Override(follower.Action, follower.BindingIndex, path);
+            }
+        }
+
+        private static void Override(InputAction action, int bindingIndex, string path)
+        {
+            if (Same(path, action.bindings[bindingIndex].path))
+            {
+                action.RemoveBindingOverride(bindingIndex);
             }
             else
             {
-                slot.Action.ApplyBindingOverride(slot.BindingIndex, path);
+                action.ApplyBindingOverride(bindingIndex, path);
+            }
+        }
+
+        // Whether some action of the one slot (its own or a follower's) is read with some action of the other.
+        private bool Clash(RebindSlot slot, RebindSlot other)
+        {
+            foreach (InputAction a in ActionsOf(slot))
+            {
+                foreach (InputAction b in ActionsOf(other))
+                {
+                    if (!_options.AreApart(NameOf(a), NameOf(b)))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private IEnumerable<InputAction> ActionsOf(RebindSlot slot)
+        {
+            yield return slot.Action;
+            if (_followers.TryGetValue(slot, out List<FollowerBinding>? followers))
+            {
+                foreach (FollowerBinding follower in followers)
+                {
+                    yield return follower.Action;
+                }
             }
         }
 
@@ -563,7 +628,7 @@ namespace Rubickanov.Input
                 {
                     if (reset.Scheme == scheme)
                     {
-                        reset.Action.RemoveBindingOverride(reset.BindingIndex);
+                        Clear(reset);
                     }
                 }
 
@@ -609,6 +674,111 @@ namespace Rubickanov.Input
             return false;
         }
 
+        // Pairs each follower's bindings with its leader's slots, scheme by scheme in the asset's order.
+        private static Dictionary<RebindSlot, List<FollowerBinding>> BuildFollowers(IInputActionCollection2 input,
+            RebindOptions options, List<RebindSlot> slots)
+        {
+            var followers = new Dictionary<RebindSlot, List<FollowerBinding>>();
+            var named = new HashSet<InputAction>();
+            foreach (KeyValuePair<string, string[]> follow in options.Followers)
+            {
+                InputAction leader = input.FindAction(follow.Key, true);
+                if (!IsRebindable(leader, slots))
+                {
+                    throw new ArgumentException($"{follow.Key} is followed but not rebindable: name it in the actions");
+                }
+
+                foreach (string name in follow.Value)
+                {
+                    InputAction action = input.FindAction(name, true);
+                    if (IsRebindable(action, slots) || action == leader)
+                    {
+                        throw new ArgumentException($"{name} follows {follow.Key} and has keys of its own: drop one");
+                    }
+
+                    if (!named.Add(action))
+                    {
+                        throw new ArgumentException($"{name} follows two actions: it may follow only one");
+                    }
+
+                    foreach (ControlScheme scheme in new[] { ControlScheme.Keys, ControlScheme.Pad })
+                    {
+                        Pair(input, slots, leader, action, scheme, followers);
+                    }
+                }
+            }
+
+            return followers;
+        }
+
+        private static void Pair(IInputActionCollection2 input, List<RebindSlot> slots, InputAction leader,
+            InputAction follower, ControlScheme scheme, Dictionary<RebindSlot, List<FollowerBinding>> followers)
+        {
+            var leading = new List<RebindSlot>();
+            foreach (RebindSlot slot in slots)
+            {
+                if (slot.Action == leader && slot.Scheme == scheme)
+                {
+                    leading.Add(slot);
+                }
+            }
+
+            List<int> bindings = KeyBindings(follower, scheme, InputMaps.GroupOf(input, scheme));
+            if (bindings.Count != leading.Count)
+            {
+                throw new ArgumentException($"{NameOf(follower)} has {bindings.Count} {scheme} keys, " +
+                                            $"{NameOf(leader)} it follows has {leading.Count}: give them the same keys");
+            }
+
+            for (int i = 0; i < bindings.Count; i++)
+            {
+                InputBinding binding = follower.bindings[bindings[i]];
+                string? part = binding.isPartOfComposite ? binding.name : null;
+                RebindSlot slot = leading[i];
+                if (part != null && slot.Part != null && !Same(part, slot.Part))
+                {
+                    throw new ArgumentException($"{NameOf(follower)}'s {scheme} key {i + 1} is {part}, " +
+                                                $"{NameOf(leader)}'s is {slot.Part}: put the parts in the same order");
+                }
+
+                if (!followers.TryGetValue(slot, out List<FollowerBinding>? list))
+                {
+                    followers[slot] = list = new List<FollowerBinding>();
+                }
+
+                list.Add(new FollowerBinding(follower, bindings[i]));
+            }
+        }
+
+        private static bool IsRebindable(InputAction action, List<RebindSlot> slots)
+        {
+            foreach (RebindSlot slot in slots)
+            {
+                if (slot.Action == action)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // The bindings of the action that are one key of the scheme: what a slot is made of.
+        private static List<int> KeyBindings(InputAction action, ControlScheme scheme, string? group)
+        {
+            var indices = new List<int>();
+            for (int i = 0; i < action.bindings.Count; i++)
+            {
+                InputBinding binding = action.bindings[i];
+                if (!binding.isComposite && !IsWholeStick(binding.path) && IsOfScheme(binding, scheme, group))
+                {
+                    indices.Add(i);
+                }
+            }
+
+            return indices;
+        }
+
         private static List<RebindSlot> BuildSlots(IInputActionCollection2 input, RebindOptions options)
         {
             var slots = new List<RebindSlot>();
@@ -619,14 +789,9 @@ namespace Rubickanov.Input
                 foreach (string name in options.Actions)
                 {
                     InputAction action = input.FindAction(name, true);
-                    for (int i = 0; i < action.bindings.Count; i++)
+                    foreach (int i in KeyBindings(action, scheme, group))
                     {
                         InputBinding binding = action.bindings[i];
-                        if (binding.isComposite || IsWholeStick(binding.path) || !IsOfScheme(binding, scheme, group))
-                        {
-                            continue;
-                        }
-
                         string? part = binding.isPartOfComposite ? binding.name : null;
                         string id = action.name.ToLowerInvariant() + (part != null ? "." + part.ToLowerInvariant() : "") +
                                     (scheme == ControlScheme.Pad ? ".pad" : "");
@@ -650,6 +815,18 @@ namespace Rubickanov.Input
 
             return !string.IsNullOrEmpty(binding.path) &&
                    InputMaps.SchemeOfLayout(InputControlPath.TryGetDeviceLayout(binding.path)) == scheme;
+        }
+
+        private readonly struct FollowerBinding
+        {
+            public readonly InputAction Action;
+            public readonly int BindingIndex;
+
+            public FollowerBinding(InputAction action, int bindingIndex)
+            {
+                Action = action;
+                BindingIndex = bindingIndex;
+            }
         }
     }
 }

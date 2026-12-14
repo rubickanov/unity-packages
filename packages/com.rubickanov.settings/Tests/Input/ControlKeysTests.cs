@@ -119,6 +119,26 @@ namespace Rubickanov.Settings.Input.Tests
         }
 
         [Test]
+        public void GroupsComeFirstUnderTheirOwnHeadingsTheRestAfter()
+        {
+            RebindOptions options = new RebindOptions("Gameplay/Move", "Gameplay/Jump", "Gameplay/Interact")
+                .Group("keys.group.hands", "Gameplay/Interact", "Gameplay/Jump");
+            using var bindings = new ControlBindings(_input, _blocker, options);
+            using var keys = new ControlKeys(bindings, _names, _device, "Menu/Submit");
+
+            SettingsRow[] rows = keys.Rows(ControlScheme.Keys).ToArray();
+
+            Assert.That(rows.Select(row => row.Id), Is.EqualTo(new[]
+            {
+                ControlKeys.KeysHeading, "keys.group.hands", "keys.Gameplay/Interact", "keys.Gameplay/Jump",
+                "keys.Gameplay/Move",
+            }));
+            Assert.That(rows[1], Is.TypeOf<HeadingRow>());
+            Assert.That(rows[1].Resettables, Is.Empty, "a sub-heading resets nothing; the scheme's heading does");
+            Assert.That(rows[0].Resettables, Is.Not.Empty);
+        }
+
+        [Test]
         public void ThePadHasItsOwnButtons()
         {
             Press(_pad.buttonNorth);

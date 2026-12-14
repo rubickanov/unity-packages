@@ -222,7 +222,7 @@ A row's line is `settings.keys.about` (`.pad`, `.ways` for a row of several): {0
 | Refused | nothing changes, cue `Denied` |
 | Cancelled (Esc, Start, Back, the menu's end) | nothing changes, cue `Back` |
 
-`Rebuild` while a key is listened for waits until it comes, so the listened row never goes from under it; rows of a scheme are made once, so the screen keeps their views and picked keys. A row's label is `keys.<Map>/<Action>` (`keys.Player/Jump`), the game's to word. Maps or actions the game never reads at once may share keys: that is the input package's `RebindOptions.Apart`. `KeysRow` itself is in the core: a game without the input package derives its own (`ListenAsync` is called on Enter and cancelled by Back).
+`Rebuild` while a key is listened for waits until it comes, so the listened row never goes from under it; rows of a scheme are made once, so the screen keeps their views and picked keys. A row's label is `keys.<Map>/<Action>` (`keys.Player/Jump`), the game's to word. Maps or actions the game never reads at once may share keys: that is the input package's `RebindOptions.Apart`. Rows of a `RebindOptions.Group` come first, under a sub-heading row (its heading key, no reset; the scheme's heading keeps the reset), in the group's order; the rest after, in the slots' order. `KeysRow` itself is in the core: a game without the input package derives its own (`ListenAsync` is called on Enter and cancelled by Back).
 
 ### Saving and migrating
 

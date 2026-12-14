@@ -4,8 +4,8 @@ using UnityEngine.InputSystem;
 namespace Rubickanov.Input.Tests
 {
     /// <summary>
-    /// A small game's input built in code: a Gameplay and a Menu map with keyboard-and-mouse and pad bindings in two
-    /// control schemes, or the same bindings without schemes or groups.
+    /// A small game's input built in code: a Gameplay, a Menu and a Desk map (Take repeats Interact's keys) with
+    /// keyboard-and-mouse and pad bindings in two control schemes, or the same bindings without schemes or groups.
     /// </summary>
     internal static class TestInput
     {
@@ -61,6 +61,9 @@ namespace Rubickanov.Input.Tests
             tab.AddCompositeBinding("1DAxis")
                 .With("Negative", "<Gamepad>/leftShoulder", pad)
                 .With("Positive", "<Gamepad>/rightShoulder", pad);
+
+            InputActionMap desk = asset.AddActionMap("Desk");
+            Button(desk, "Take", "<Keyboard>/e", "<Gamepad>/buttonWest", keys, pad);
 
             if (schemes)
             {

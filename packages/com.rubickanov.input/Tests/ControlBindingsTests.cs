@@ -368,6 +368,61 @@ namespace Rubickanov.Input.Tests
         }
 
         [Test]
+        public void Follow_LeaderChangedAnyWay_FollowerTakesItsKey()
+        {
+            RebindOptions options = new RebindOptions("Gameplay/Interact", "Gameplay/Jump").Follow("Gameplay/Interact", "Desk/Take");
+            using var bindings = new ControlBindings(_input, _blocker, options);
+            InputAction take = _input.FindAction("Desk/Take", true);
+
+            bindings.Set(bindings.Find("interact"), "<Keyboard>/f");
+            Assert.That(take.bindings[0].effectivePath, Is.EqualTo("<Keyboard>/f"));
+            Assert.That(bindings.Slots.Select(slot => slot.Id), Has.None.StartsWith("take"), "no slot of its own");
+            Assert.That(bindings.ToJson(), Does.Not.Contain("take"));
+
+            RebindResult taken = bindings.Set(bindings.Find("interact"), "<Keyboard>/space");
+            bindings.Swap(taken);
+            Assert.That(take.bindings[0].effectivePath, Is.EqualTo("<Keyboard>/space"), "a swap");
+
+            bindings.Set(bindings.Find("interact.pad"), "<Gamepad>/buttonNorth");
+            Assert.That(take.bindings[1].effectivePath, Is.EqualTo("<Gamepad>/buttonNorth"), "each scheme its own");
+
+            bindings.ResetAll();
+            Assert.That(take.bindings[0].effectivePath, Is.EqualTo("<Keyboard>/e"));
+            Assert.That(take.bindings[1].effectivePath, Is.EqualTo("<Gamepad>/buttonWest"));
+
+            bindings.LoadJson("{ \"format\": 1, \"keys\": { \"interact\": \"<Keyboard>/g\" } }");
+            Assert.That(take.bindings[0].effectivePath, Is.EqualTo("<Keyboard>/g"), "a load");
+
+            bindings.Set(bindings.Find("interact"), "<Keyboard>/h");
+            take.RemoveAllBindingOverrides();
+            using var made = new ControlBindings(_input, _blocker, options);
+            Assert.That(take.bindings[0].effectivePath, Is.EqualTo("<Keyboard>/h"), "made over keys already set");
+        }
+
+        [Test]
+        public void Follow_FollowersKey_ClashesAsItsLeaders()
+        {
+            RebindOptions options = new RebindOptions("Gameplay/Interact", "Menu/Restart")
+                .Apart("Gameplay", "Menu")
+                .Follow("Gameplay/Interact", "Desk/Take");
+            using var bindings = new ControlBindings(_input, _blocker, options);
+
+            RebindResult result = bindings.Set(bindings.Find("restart"), "<Keyboard>/e");
+
+            Assert.That(result.Kind, Is.EqualTo(RebindKind.Taken), "Desk is read with Menu though Gameplay is not");
+            Assert.That(result.Other, Is.SameAs(bindings.Find("interact")));
+        }
+
+        [Test]
+        public void Follow_FollowersKeysUnlikeTheLeaders_Throws()
+        {
+            RebindOptions options = new RebindOptions("Gameplay/Jump").Follow("Gameplay/Jump", "Gameplay/Move");
+
+            Assert.That(() => new ControlBindings(_input, _blocker, options),
+                Throws.ArgumentException.With.Message.Contains("Gameplay/Move has 4 Keys keys"));
+        }
+
+        [Test]
         public void LoadJson_SlotTheJsonLeavesOut_GoesBackToItsDefault()
         {
             _bindings.Set(Slot("sprint"), "<Keyboard>/k");

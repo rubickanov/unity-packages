@@ -62,7 +62,11 @@ namespace Rubickanov.Settings.Input
         public static string LabelKey(InputAction action) =>
             "keys." + (action.actionMap != null ? action.actionMap.name + "/" : "") + action.name;
 
-        /// <summary>The heading of <paramref name="scheme"/> and a row per action with keys of it.</summary>
+        /// <summary>
+        /// The heading of <paramref name="scheme"/> and a row per action with keys of it. Actions in a
+        /// <see cref="RebindOptions.Group"/> come first under the group's sub-heading, in the group's order; the rest
+        /// after, in the slots' order. A group with no row of the scheme has no heading either.
+        /// </summary>
         public IReadOnlyList<SettingsRow> Rows(ControlScheme scheme)
         {
             if (_rows.TryGetValue(scheme, out SettingsRow[] rows)) return rows;
@@ -71,14 +75,34 @@ namespace Rubickanov.Settings.Input
             var heading = new HeadingRow(scheme == ControlScheme.Pad ? PadHeading : KeysHeading);
             heading.Resets(new SchemeReset(this, scheme));
             list.Add(heading);
+            var actionRows = new List<ActionKeysRow>();
             foreach (IGrouping<InputAction, RebindSlot> action in Bindings.Slots.Where(slot => slot.Scheme == scheme)
                          .GroupBy(slot => slot.Action))
             {
                 // OrderBy is stable: two keys of one way (W and Up for throttle) stay in the asset's order.
                 RebindSlot[] slots = action.OrderBy(slot => ControlNames.WayOrder(slot.Part)).ToArray();
-                list.Add(new ActionKeysRow(this, action.Key, slots));
+                actionRows.Add(new ActionKeysRow(this, action.Key, slots));
             }
 
+            foreach (KeyValuePair<string, string[]> group in Bindings.Options.Groups)
+            {
+                bool headed = false;
+                foreach (string name in group.Value)
+                {
+                    ActionKeysRow? row = actionRows.FirstOrDefault(r => IsNamed(r.Action, name));
+                    if (row == null) continue;
+                    if (!headed)
+                    {
+                        list.Add(new HeadingRow(group.Key));
+                        headed = true;
+                    }
+
+                    list.Add(row);
+                    actionRows.Remove(row);
+                }
+            }
+
+            list.AddRange(actionRows);
             rows = list.ToArray();
             _rows[scheme] = rows;
             return rows;
@@ -111,6 +135,10 @@ namespace Rubickanov.Settings.Input
                 return "ENTER";
             }
         }
+
+        private static bool IsNamed(InputAction action, string name) =>
+            string.Equals(name, action.actionMap != null ? action.actionMap.name + "/" + action.name : action.name,
+                StringComparison.OrdinalIgnoreCase);
 
         private sealed class SchemeReset : IResettable
         {

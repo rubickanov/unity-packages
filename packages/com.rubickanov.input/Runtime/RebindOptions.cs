@@ -97,6 +97,57 @@ namespace Rubickanov.Input
             return this;
         }
 
+        private readonly List<KeyValuePair<string, string[]>> _follows = new();
+        private readonly List<KeyValuePair<string, string[]>> _groups = new();
+
+        /// <summary>
+        /// Actions that repeat <paramref name="leader"/>'s keys where it cannot be read (a desk's Take on Interact's E):
+        /// all "Map/Action". A follower has no slot of its own; each of its bindings of a scheme takes the key of the
+        /// leader's slot of that scheme in the same place (the same composite part where both have parts), and its key
+        /// clashes as the leader's. Its bindings must match the leader's slots one for one, or the bindings throw.
+        /// </summary>
+        public RebindOptions Follow(string leader, params string[] followers)
+        {
+            if (string.IsNullOrWhiteSpace(leader))
+            {
+                throw new ArgumentException("Name the action followed", nameof(leader));
+            }
+
+            if (followers == null || followers.Length == 0)
+            {
+                throw new ArgumentException($"Name at least one action that follows {leader}", nameof(followers));
+            }
+
+            _follows.Add(new KeyValuePair<string, string[]>(leader, (string[])followers.Clone()));
+            return this;
+        }
+
+        /// <summary>The leaders and their followers, as <see cref="Follow"/> named them.</summary>
+        public IReadOnlyList<KeyValuePair<string, string[]>> Followers => _follows;
+
+        /// <summary>
+        /// Rows that come together under a sub-heading (<paramref name="headingKey"/>, a text key) in a settings screen, in
+        /// this order; the groups come in the order they were named, then the actions in no group.
+        /// </summary>
+        public RebindOptions Group(string headingKey, params string[] actions)
+        {
+            if (string.IsNullOrWhiteSpace(headingKey))
+            {
+                throw new ArgumentException("Name the group's heading", nameof(headingKey));
+            }
+
+            if (actions == null || actions.Length == 0)
+            {
+                throw new ArgumentException($"Name at least one action under {headingKey}", nameof(actions));
+            }
+
+            _groups.Add(new KeyValuePair<string, string[]>(headingKey, (string[])actions.Clone()));
+            return this;
+        }
+
+        /// <summary>The groups' heading keys and their actions ("Map/Action"), as <see cref="Group"/> named them.</summary>
+        public IReadOnlyList<KeyValuePair<string, string[]>> Groups => _groups;
+
         /// <summary>Whether the actions <paramref name="a"/> and <paramref name="b"/> ("Map/Action") are never read at once.</summary>
         public bool AreApart(string a, string b)
         {
