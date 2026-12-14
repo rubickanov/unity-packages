@@ -109,10 +109,20 @@ namespace Rubickanov.Characters.Netcode
 
         public void Add(in CharacterNetSnapshot snapshot)
         {
-            // Unreliable delivery can reorder; anything playback has passed is useless.
             if (_started && snapshot.Time <= _playback && _buffer.Count > 0)
             {
-                return;
+                double newest = _buffer[^1].Time;
+                // Unreliable delivery can reorder; an older one playback has passed is useless.
+                if (snapshot.Time <= newest)
+                {
+                    return;
+                }
+
+                // Newer than all yet already passed: the clock runs ahead of the stream (the owner's clock fell behind
+                // in a hitch, or the latency rose). Back onto its delay, but not before the pose last reached, so the
+                // body steps back at most its short starved carry instead of freezing until MaxAhead.
+                _playback = Math.Max(snapshot.Time - _delay, newest);
+                _error = 0f;
             }
 
             int index = _buffer.Count;

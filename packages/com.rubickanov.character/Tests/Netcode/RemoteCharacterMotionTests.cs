@@ -184,6 +184,62 @@ namespace Rubickanov.Characters.Netcode.Tests
             }
         }
 
+        [TestCase(0.2, 0.0)]
+        [TestCase(0.3, 0.0)]
+        [TestCase(0.5, 0.0)]
+        [TestCase(0.0, 0.15)]
+        [TestCase(0.0, 0.3)]
+        public void Update_PlaybackGetsAheadOfTheStream_NoLongFreezeNorLeap(double ownerHitch, double latencyRise)
+        {
+            var body = new GameObject("RemoteBody").transform;
+            try
+            {
+                var remote = new RemoteCharacterMotion(body, 0.1f, 5f);
+                // Sent every tick, 40 ms on the way. At 3 s the owner's frame takes the hitch on the wall clock but its
+                // fixed time moves on 1/15 s only, so its clock falls behind for good; or the latency rises for good.
+                double lost = ownerHitch > 0 ? ownerHitch - 1.0 / 15 : 0;
+                var inFlight = new List<(double Arrives, CharacterNetSnapshot Snapshot)>();
+                for (double t = 0; t < 6; t += SendInterval)
+                {
+                    double sent = t < 3 ? t : t + lost;
+                    inFlight.Add((sent + 0.04 + (sent < 3 ? 0 : latencyRise), Snapshot(t)));
+                }
+
+                const float dt = 1f / 144;
+                int next = 0;
+                Vector3 last = Vector3.zero;
+                double frozenFor = 0, longestFreeze = 0;
+                float longestStep = 0f;
+                for (double now = 0; now < 6; now += dt)
+                {
+                    while (next < inFlight.Count && inFlight[next].Arrives <= now)
+                    {
+                        remote.Add(inFlight[next++].Snapshot);
+                    }
+
+                    remote.Update(dt);
+                    if (now > 2)
+                    {
+                        float step = Vector3.Distance(body.position, last);
+                        longestStep = Mathf.Max(longestStep, step);
+                        frozenFor = step < 0.001f ? frozenFor + dt : 0;
+                        longestFreeze = System.Math.Max(longestFreeze, frozenFor);
+                    }
+
+                    last = body.position;
+                }
+
+                TestContext.WriteLine($"owner hitch {ownerHitch * 1000:F0} ms, latency +{latencyRise * 1000:F0} ms: " +
+                                      $"frozen {longestFreeze * 1000:F0} ms at most, longest frame step {longestStep:F2} m");
+                Assert.That(longestFreeze, Is.LessThan(0.35), "The copy does not stand still long once its clock is ahead.");
+                Assert.That(longestStep, Is.LessThan(1.5f), "Nor leap when it is put back on the stream.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(body.gameObject);
+            }
+        }
+
         private static CharacterNetSnapshot Snapshot(double time) => new()
         {
             Time = time,

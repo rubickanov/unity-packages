@@ -216,6 +216,9 @@ past 0.25 s behind (or a keep-alive gap and 0.5 s ahead) it jumps, so a replica 
 on time again within about half a second. Past the newest snapshot (a quiet owner, a late or lost one) playback runs on
 at the owner's pace and the body carries on at its last velocity for up to 0.1 s, then holds, so a late packet does not
 freeze the replica and send it rushing after, and the next snapshot after a quiet gap finds playback on its delay.
+A new snapshot that playback has already passed (the owner's clock fell behind in a hitch, or the latency rose)
+puts playback back on its delay, though not before the newest pose it reached: the body steps back at most its 0.1 s
+carry instead of holding until the clock is a second ahead.
 While the ragdoll is the body, its bones go too (`RagdollSnapshot`, 72 B per step, played by `RemoteRagdoll` on the same
 clock, or a ragdoll frame's, below); a body lying still goes quiet the same way (one frame, the hips within 1 mm, every
 bone within 0.5°), an upright live stream never does. `Knockdown(impulse, point)` works on any machine: a non-owner sends it to the owner (reliable). `Knockdown(impulse, point, striker)` names the striker's `NetworkObjectId`: the machine that simulates the fall raises `KnockedBy(striker)` there, so a game can let the fall pass through the striker's replica, which shows the hit up to a round trip later. `Knockdown(impulse, point, striker, slack)` is for a hit decided
