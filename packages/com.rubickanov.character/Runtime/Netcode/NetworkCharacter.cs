@@ -68,6 +68,13 @@ namespace Rubickanov.Characters.Netcode
         private bool _warnedOverflow;
         private IRagdollNetState _ragdollState;
         private double _nextRagdollTime;
+        // Quiet streams: the last snapshot and pose sent, and when the last skipped one was built (QuietSends).
+        private QuietSends _snapshotSends;
+        private CharacterNetSnapshot _sentSnapshot;
+        private double _skippedSnapshot;
+        private QuietSends _poseSends;
+        private RagdollSnapshot _sentPose;
+        private double _skippedPose;
         // A hand-over this machine takes: the state it waits for, since when.
         private int _taking = -1;
         private float _takingSince;
@@ -478,6 +485,8 @@ namespace Rubickanov.Characters.Netcode
             }
 
             Log.Info($"{name}: ragdoll from client {was} to {now} (lend {current.Count})");
+            // Whoever sends poses now starts a stream of its own.
+            _poseSends.Reset();
             bool handedUp = _handedUp;
             if (was == local)
             {
@@ -720,8 +729,9 @@ namespace Rubickanov.Characters.Netcode
         private void OnStep(CharacterMotion motion)
         {
             double time = Time.fixedTimeAsDouble;
-            // Send at the tick rate, but a jump, landing, knockdown, get-up, sitting down, standing up, going in or out
+            // Built at the tick rate, but a jump, landing, knockdown, get-up, sitting down, standing up, going in or out
             // of the water, or a part's change goes out on its own step so its timing is exact. Every part is asked.
+            // A snapshot equal to the last one sent is skipped but for keep-alives (QuietSends).
             bool seated = Character.Mount != null;
             bool partsNow = false;
             for (int i = 0; i < _parts.Count; i++)
@@ -787,7 +797,25 @@ namespace Rubickanov.Characters.Netcode
                 }
             }
 
-            SnapshotRpc(snapshot);
+            QuietVerdict verdict = _snapshotSends.Next(time, !changed && snapshot.SameAs(_sentSnapshot));
+            CharacterNetStats.Count(verdict, false);
+            if (verdict == QuietVerdict.Skip)
+            {
+                _skippedSnapshot = time;
+            }
+            else
+            {
+                if (verdict == QuietVerdict.Resume)
+                {
+                    CharacterNetSnapshot rest = _sentSnapshot;
+                    rest.Time = _skippedSnapshot;
+                    SnapshotRpc(rest);
+                }
+
+                SnapshotRpc(snapshot);
+                _sentSnapshot = snapshot;
+            }
+
             if (_ragdoll != null && SimulatesRagdoll && !_handedUp)
             {
                 SendRagdoll(time, down, false);
@@ -813,12 +841,32 @@ namespace Rubickanov.Characters.Netcode
             SendRagdoll(time, _ragdoll.IsDown, true);
         }
 
+        // A body lying still sends keep-alives only (QuietSends); a live upright stream sends every pose.
         private void SendRagdoll(double time, bool down, bool framedOnly)
         {
-            if (TryPose(down, framedOnly, time, out RagdollSnapshot pose))
+            if (!TryPose(down, framedOnly, time, out RagdollSnapshot pose))
             {
-                RagdollRpc(pose);
+                _poseSends.Reset();
+                return;
             }
+
+            QuietVerdict verdict = _poseSends.Next(time, down && pose.SameAs(_sentPose));
+            CharacterNetStats.Count(verdict, true);
+            if (verdict == QuietVerdict.Skip)
+            {
+                _skippedPose = pose.Time;
+                return;
+            }
+
+            if (verdict == QuietVerdict.Resume)
+            {
+                RagdollSnapshot rest = _sentPose;
+                rest.Time = _skippedPose;
+                RagdollRpc(rest);
+            }
+
+            RagdollRpc(pose);
+            _sentPose = pose;
         }
 
         // The pose to send now: down, or upright while the game streams a live body (in a frame of its own, never 0).

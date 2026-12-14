@@ -201,15 +201,24 @@ newer): its asmdef turns `versionDefines` on that package into `RUBICKANOV_CHARA
 `NetworkCharacter` (a `NetworkBehaviour` on the character's root, fields `Character`, `Animator`,
 `InterpolationDelay`, `TeleportDistance`) replicates the body. The owner simulates and sends a snapshot every tick, and
 on its own step whenever a jump, landing, knockdown, get-up, sitting down or standing up, going in or out of the water
-or a part asks for it (unreliable RPC to everyone else); such a send leaves the tick schedule as it was. Other machines play the snapshots back `InterpolationDelay`
+or a part asks for it (unreliable RPC to everyone else); such a send leaves the tick schedule as it was. A character that
+does not change sends almost nothing (`QuietSends`): a tick's snapshot equal to the last one sent (`SameAs`: position
+within 1 mm, rotation and aim within 0.2°, every flag, counter and part byte equal; time aside) is skipped, but one goes
+out every `QuietSends.KeepAlive` (0.5 s) so a lost one or a late joiner is right within half a second, every tick goes
+out for `QuietSends.Hold` (0.5 s) after a change so a lost one is repaired fast, and the first snapshot after skipped
+ones is preceded by the last one sent again, stamped at the last skipped tick, so a replica starts from rest on time
+instead of sliding from the last keep-alive. A part's `SendNow` always sends. `CharacterNetStats` counts snapshots and
+poses sent and skipped on this machine, and `QuietSends.On = false` sends every tick as before (development, A/B). Other machines play the snapshots back `InterpolationDelay`
 behind (`Remote`, a `RemoteCharacterMotion` that drives the animator) and fire the events when playback reaches them.
 Playback is a clock aimed at the newest snapshot less the delay (`Remote.Lead` is how far that snapshot is ahead of it):
 near the aim it drifts back at most 10 % faster or slower, past half a delay behind it catches up up to 50 % faster, and
-past 0.25 s behind (or 0.5 s ahead) it jumps, so a replica that fell behind in a hitch shows a fall on time again within
-about half a second. Past the newest snapshot (a late or lost one) the body carries on at its last velocity for up to
-0.1 s, then holds, so a late packet does not freeze the replica and send it rushing after.
+past 0.25 s behind (or a keep-alive gap and 0.5 s ahead) it jumps, so a replica that fell behind in a hitch shows a fall
+on time again within about half a second. Past the newest snapshot (a quiet owner, a late or lost one) playback runs on
+at the owner's pace and the body carries on at its last velocity for up to 0.1 s, then holds, so a late packet does not
+freeze the replica and send it rushing after, and the next snapshot after a quiet gap finds playback on its delay.
 While the ragdoll is the body, its bones go too (`RagdollSnapshot`, 72 B per step, played by `RemoteRagdoll` on the same
-clock, or a ragdoll frame's, below). `Knockdown(impulse, point)` works on any machine: a non-owner sends it to the owner (reliable). `Knockdown(impulse, point, striker)` names the striker's `NetworkObjectId`: the machine that simulates the fall raises `KnockedBy(striker)` there, so a game can let the fall pass through the striker's replica, which shows the hit up to a round trip later. `Knockdown(impulse, point, striker, slack)` is for a hit decided
+clock, or a ragdoll frame's, below); a body lying still goes quiet the same way (one frame, the hips within 1 mm, every
+bone within 0.5°), an upright live stream never does. `Knockdown(impulse, point)` works on any machine: a non-owner sends it to the owner (reliable). `Knockdown(impulse, point, striker)` names the striker's `NetworkObjectId`: the machine that simulates the fall raises `KnockedBy(striker)` there, so a game can let the fall pass through the striker's replica, which shows the hit up to a round trip later. `Knockdown(impulse, point, striker, slack)` is for a hit decided
 against this character's replica, a delay old: the simulating machine drops it (logged) when no bone of the upright body
 it draws is within `slack` m of `point`, so a player is not floored by a hit it saw miss; not checked on a moving
 platform (`Motor.AttachedRigidbody`), which machines draw at different times. Ownership of a
@@ -218,7 +227,7 @@ character is fixed: neither spawn order nor despawn handles an owner change.
 What a snapshot carries is what the package simulates: 55 B written field by field — time (f64), position, rotation, aim,
 jump/fall/get-up counters, one flags byte (grounded, swimming, seated, faces-look, face-up, down), the get-up's clip (a
 byte, 255 = face up / face down) and start time (ushort ms) — then one byte with the parts' length and the parts. Off
-any part: 56 B, plus ~11 B of RPC framing, 30 a second. A replica gets up by the same clip from the same time: the
+any part: 56 B, plus ~11 B of RPC framing, 30 a second moving, 2 standing still. A replica gets up by the same clip from the same time: the
 capsule is held at the last lying snapshot and set where the owner stood it as the get-up plays, and the pose shown
 until then is where its inertia starts. `CharacterRagdoll.GettingUp` is an `Action<CharacterGetUp>` (`FaceUp`, `Clip`,
 `Time`).

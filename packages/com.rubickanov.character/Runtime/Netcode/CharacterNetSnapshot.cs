@@ -87,6 +87,35 @@ namespace Rubickanov.Characters.Netcode
         /// <summary>Bytes on the wire, before the RPC's own framing.</summary>
         public readonly int SerializedSize => CoreSize + 1 + Parts.Length;
 
+        /// <summary>Closer than this, m, a position counts as unchanged (<see cref="SameAs"/>).</summary>
+        public const float SamePosition = 0.001f;
+
+        /// <summary>Within this many degrees a rotation or aim counts as unchanged.</summary>
+        public const float SameAngle = 0.2f;
+
+        /// <summary>
+        /// Shows the same as <paramref name="other"/> at any time: position, rotation and aim within
+        /// <see cref="SamePosition"/> and <see cref="SameAngle"/>, every flag, counter and part byte equal. The time is
+        /// not compared.
+        /// </summary>
+        public readonly bool SameAs(in CharacterNetSnapshot other) =>
+            Flags == other.Flags && Jumps == other.Jumps && Falls == other.Falls && GetUps == other.GetUps
+            && GetUpClip == other.GetUpClip && GetUpTime == other.GetUpTime
+            && (Position - other.Position).sqrMagnitude <= SamePosition * SamePosition
+            && SameRotation(Rotation, other.Rotation) && SameAim(Aim, other.Aim)
+            && Parts.Equals(other.Parts);
+
+        // A unit aim's chord for SameAngle; a longer aim is held to the same distance.
+        private static bool SameAim(Vector3 a, Vector3 b)
+        {
+            float chord = SameAngle * Mathf.Deg2Rad;
+            return (a - b).sqrMagnitude <= chord * chord;
+        }
+
+        /// <summary>Two rotations within <see cref="SameAngle"/> of each other.</summary>
+        public static bool SameRotation(Quaternion a, Quaternion b) =>
+            Mathf.Abs(Quaternion.Dot(a, b)) >= Mathf.Cos(SameAngle * 0.5f * Mathf.Deg2Rad);
+
         private readonly bool Has(CharacterNetFlags flag) => (Flags & flag) != 0;
 
         private void Set(CharacterNetFlags flag, bool on) => Flags = on ? Flags | flag : Flags & ~flag;

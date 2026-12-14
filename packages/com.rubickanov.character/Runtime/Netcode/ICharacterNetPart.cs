@@ -18,8 +18,9 @@ namespace Rubickanov.Characters.Netcode
         bool SendNow { get; }
 
         /// <summary>
-        /// Owner, on every snapshot that goes out. Writing nothing leaves the part out of this snapshot; the part still
-        /// counts it as sent.
+        /// Owner, on every snapshot built (at the tick rate, or at once on a change). Writing nothing leaves the part out
+        /// of this snapshot; the part still counts it as sent. A snapshot equal to the last one sent, these bytes
+        /// included, may be skipped (<see cref="QuietSends"/>): the copies hold what was last sent, which is the same.
         /// </summary>
         void Write(ref CharacterNetPartWriter writer);
 

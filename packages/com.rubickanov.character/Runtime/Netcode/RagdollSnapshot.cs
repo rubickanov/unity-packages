@@ -30,6 +30,34 @@ namespace Rubickanov.Characters.Netcode
 
         public void SetRotation(int bone, Quaternion rotation) => this[bone] = RagdollMath.PackRotation(rotation);
 
+        /// <summary>Within this many degrees a bone counts as unchanged (<see cref="SameAs"/>); packing rounds finer.</summary>
+        public const float SameAngle = 0.5f;
+
+        /// <summary>
+        /// The same pose as <paramref name="other"/>: one frame, the hips within
+        /// <see cref="CharacterNetSnapshot.SamePosition"/>, every bone within <see cref="SameAngle"/>. Time is not compared.
+        /// </summary>
+        public readonly bool SameAs(in RagdollSnapshot other)
+        {
+            if (Frame != other.Frame
+                || (Hips - other.Hips).sqrMagnitude > CharacterNetSnapshot.SamePosition * CharacterNetSnapshot.SamePosition)
+            {
+                return false;
+            }
+
+            float cos = Mathf.Cos(SameAngle * 0.5f * Mathf.Deg2Rad);
+            for (int i = 0; i < BoneCount; i++)
+            {
+                if (this[i] != other[i]
+                    && Mathf.Abs(Quaternion.Dot(RagdollMath.UnpackRotation(this[i]), RagdollMath.UnpackRotation(other[i]))) < cos)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private uint this[int bone]
         {
             readonly get => bone switch

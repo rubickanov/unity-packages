@@ -20,9 +20,10 @@ namespace Rubickanov.Characters.Netcode
         // speed per second of error past that, up to MaxCatchUp. A body shown late would show a fall late too.
         private const float CatchUpGain = 4f;
         private const float MaxCatchUp = 0.5f;
-        // Further behind than this playback jumps to the aim, e.g. after a hitch; ahead (a stalled stream) MaxAhead.
+        // Further behind than this playback jumps to the aim, e.g. after a hitch; ahead (a stalled stream) MaxAhead,
+        // past a quiet owner's keep-alive gap, whose newest snapshot jumps ahead by that much at a time.
         private const double MaxBehind = 0.25;
-        private const double MaxAhead = 0.5;
+        private const double MaxAhead = QuietSends.KeepAlive + 0.5;
         // The error is smoothed over this long, s, so the snapshots' spacing does not wobble the rate.
         private const float ErrorSmoothing = 0.1f;
         // Starved (playback past the newest snapshot: a late or lost one), the body carries on at its last velocity
@@ -255,13 +256,23 @@ namespace Rubickanov.Characters.Netcode
         // pose stays smooth while network jitter is absorbed and a replica that fell behind does not stay behind.
         private void AdvanceClock(float deltaTime)
         {
-            double target = _buffer[^1].Time - _delay;
+            double newest = _buffer[^1].Time;
+            double target = newest - _delay;
             double error = target - _playback;
             if (!_started || error > MaxBehind || error < -MaxAhead)
             {
                 _playback = target;
                 _error = 0f;
                 _started = true;
+                return;
+            }
+
+            if (_playback >= newest)
+            {
+                // Starved: a quiet owner (keep-alives only) or lost snapshots. The owner's clock runs on, so does
+                // playback, at its pace: the next snapshot finds it on its delay, neither late nor hurrying.
+                _playback += deltaTime;
+                _error = 0f;
                 return;
             }
 
