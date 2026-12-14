@@ -674,26 +674,26 @@ namespace Rubickanov.Input
             return false;
         }
 
-        // Pairs each follower's bindings with its leader's slots, scheme by scheme in the asset's order.
+        // Pairs each follower's bindings with its leader's slots, scheme by scheme (or the one named) in the asset's order.
         private static Dictionary<RebindSlot, List<FollowerBinding>> BuildFollowers(IInputActionCollection2 input,
             RebindOptions options, List<RebindSlot> slots)
         {
             var followers = new Dictionary<RebindSlot, List<FollowerBinding>>();
             var named = new HashSet<InputAction>();
-            foreach (KeyValuePair<string, string[]> follow in options.Followers)
+            foreach (FollowRule follow in options.Followers)
             {
-                InputAction leader = input.FindAction(follow.Key, true);
+                InputAction leader = input.FindAction(follow.Leader, true);
                 if (!IsRebindable(leader, slots))
                 {
-                    throw new ArgumentException($"{follow.Key} is followed but not rebindable: name it in the actions");
+                    throw new ArgumentException($"{follow.Leader} is followed but not rebindable: name it in the actions");
                 }
 
-                foreach (string name in follow.Value)
+                foreach (string name in follow.Followers)
                 {
                     InputAction action = input.FindAction(name, true);
                     if (IsRebindable(action, slots) || action == leader)
                     {
-                        throw new ArgumentException($"{name} follows {follow.Key} and has keys of its own: drop one");
+                        throw new ArgumentException($"{name} follows {follow.Leader} and has keys of its own: drop one");
                     }
 
                     if (!named.Add(action))
@@ -703,6 +703,11 @@ namespace Rubickanov.Input
 
                     foreach (ControlScheme scheme in new[] { ControlScheme.Keys, ControlScheme.Pad })
                     {
+                        if (follow.Scheme != null && follow.Scheme != scheme)
+                        {
+                            continue;
+                        }
+
                         Pair(input, slots, leader, action, scheme, followers);
                     }
                 }

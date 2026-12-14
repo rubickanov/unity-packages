@@ -136,6 +136,8 @@ namespace Rubickanov.Settings.Input.Tests
             Assert.That(rows[1], Is.TypeOf<HeadingRow>());
             Assert.That(rows[1].Resettables, Is.Empty, "a sub-heading resets nothing; the scheme's heading does");
             Assert.That(rows[0].Resettables, Is.Not.Empty);
+            Assert.That(((HeadingRow)rows[1]).Sub, Is.True, "drawn as a group's heading");
+            Assert.That(((HeadingRow)rows[0]).Sub, Is.False);
         }
 
         [Test]

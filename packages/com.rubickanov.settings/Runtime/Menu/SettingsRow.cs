@@ -374,9 +374,14 @@ namespace Rubickanov.Settings
     /// <summary>A heading between rows, never focused.</summary>
     public sealed class HeadingRow : SettingsRow
     {
-        public HeadingRow(string id) : base(id)
+        /// <param name="sub">A heading of a group inside a section's part (a key list's ON FOOT), drawn apart from the part's own.</param>
+        public HeadingRow(string id, bool sub = false) : base(id)
         {
+            Sub = sub;
         }
+
+        /// <summary>A group's heading under another heading.</summary>
+        public bool Sub { get; }
 
         public override bool Focusable => false;
     }

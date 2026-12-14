@@ -93,7 +93,7 @@ namespace Rubickanov.Settings.Input
                     if (row == null) continue;
                     if (!headed)
                     {
-                        list.Add(new HeadingRow(group.Key));
+                        list.Add(new HeadingRow(group.Key, sub: true));
                         headed = true;
                     }
 

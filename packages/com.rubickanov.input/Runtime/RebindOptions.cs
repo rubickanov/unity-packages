@@ -97,7 +97,7 @@ namespace Rubickanov.Input
             return this;
         }
 
-        private readonly List<KeyValuePair<string, string[]>> _follows = new();
+        private readonly List<FollowRule> _follows = new();
         private readonly List<KeyValuePair<string, string[]>> _groups = new();
 
         /// <summary>
@@ -106,7 +106,16 @@ namespace Rubickanov.Input
         /// leader's slot of that scheme in the same place (the same composite part where both have parts), and its key
         /// clashes as the leader's. Its bindings must match the leader's slots one for one, or the bindings throw.
         /// </summary>
-        public RebindOptions Follow(string leader, params string[] followers)
+        public RebindOptions Follow(string leader, params string[] followers) => AddFollow(leader, null, followers);
+
+        /// <summary>
+        /// As <see cref="Follow(string, string[])"/>, but only the keys of <paramref name="scheme"/> follow: the other
+        /// scheme's keep their own defaults (a desk's hold on the mouse button Use has, and on the pad's A, not Use's trigger).
+        /// </summary>
+        public RebindOptions Follow(string leader, ControlScheme scheme, params string[] followers) =>
+            AddFollow(leader, scheme, followers);
+
+        private RebindOptions AddFollow(string leader, ControlScheme? scheme, string[] followers)
         {
             if (string.IsNullOrWhiteSpace(leader))
             {
@@ -118,12 +127,12 @@ namespace Rubickanov.Input
                 throw new ArgumentException($"Name at least one action that follows {leader}", nameof(followers));
             }
 
-            _follows.Add(new KeyValuePair<string, string[]>(leader, (string[])followers.Clone()));
+            _follows.Add(new FollowRule(leader, (string[])followers.Clone(), scheme));
             return this;
         }
 
-        /// <summary>The leaders and their followers, as <see cref="Follow"/> named them.</summary>
-        public IReadOnlyList<KeyValuePair<string, string[]>> Followers => _follows;
+        /// <summary>The leaders and their followers, as <see cref="Follow(string, string[])"/> named them.</summary>
+        public IReadOnlyList<FollowRule> Followers => _follows;
 
         /// <summary>
         /// Rows that come together under a sub-heading (<paramref name="headingKey"/>, a text key) in a settings screen, in
@@ -179,5 +188,22 @@ namespace Rubickanov.Input
 
             return -1;
         }
+    }
+
+    /// <summary>One <see cref="RebindOptions.Follow(string, string[])"/>: the leader, its followers, and the one scheme that follows (null: both).</summary>
+    public readonly struct FollowRule
+    {
+        public FollowRule(string leader, IReadOnlyList<string> followers, ControlScheme? scheme)
+        {
+            Leader = leader;
+            Followers = followers;
+            Scheme = scheme;
+        }
+
+        public string Leader { get; }
+
+        public IReadOnlyList<string> Followers { get; }
+
+        public ControlScheme? Scheme { get; }
     }
 }

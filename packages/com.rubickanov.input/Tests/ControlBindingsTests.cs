@@ -400,6 +400,21 @@ namespace Rubickanov.Input.Tests
         }
 
         [Test]
+        public void Follow_OneScheme_TheOtherKeepsItsOwnKeys()
+        {
+            RebindOptions options = new RebindOptions("Gameplay/Interact", "Gameplay/Jump")
+                .Follow("Gameplay/Interact", ControlScheme.Keys, "Desk/Take");
+            using var bindings = new ControlBindings(_input, _blocker, options);
+            InputAction take = _input.FindAction("Desk/Take", true);
+
+            bindings.Set(bindings.Find("interact"), "<Keyboard>/f");
+            bindings.Set(bindings.Find("interact.pad"), "<Gamepad>/buttonNorth");
+
+            Assert.That(take.bindings[0].effectivePath, Is.EqualTo("<Keyboard>/f"));
+            Assert.That(take.bindings[1].effectivePath, Is.EqualTo("<Gamepad>/buttonWest"), "the pad's own");
+        }
+
+        [Test]
         public void Follow_FollowersKey_ClashesAsItsLeaders()
         {
             RebindOptions options = new RebindOptions("Gameplay/Interact", "Menu/Restart")

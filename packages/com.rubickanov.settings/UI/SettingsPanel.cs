@@ -293,6 +293,7 @@ namespace Rubickanov.Settings.UI
         public const string DisabledClass = "settings__row--disabled";
         public const string HeldClass = "settings__row--held";
         public const string HeadingClass = "settings__row--heading";
+        public const string SubheadingClass = "settings__row--subheading";
         public const string LabelClass = "settings__label";
         public const string ValueClass = "settings__value";
 
@@ -467,6 +468,7 @@ namespace Rubickanov.Settings.UI
         public HeadingRowView(HeadingRow row, SettingsMenu menu, ISettingsText text) : base(row, menu, text)
         {
             AddToClassList(HeadingClass);
+            if (row.Sub) AddToClassList(SubheadingClass);
             Value.style.display = DisplayStyle.None;
         }
 
