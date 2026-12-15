@@ -1001,6 +1001,45 @@ namespace Rubickanov.Characters
             Animancer.Evaluate();
         }
 
+        /// <summary>Whether the config has the three guard clips a falling body reaches for (head, belly, catch).</summary>
+        public bool HasFallGuards
+        {
+            get
+            {
+                ClipTransition[] guards = Animations != null ? Animations.FallGuards : null;
+                if (guards == null || guards.Length < 3)
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < 3; i++)
+                {
+                    if (guards[i] == null || !guards[i].IsValid)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// While down, plays guard clip <paramref name="kind"/> (head, belly, catch) fading in over
+        /// <paramref name="fade"/> seconds from the pose shown, for the fall reflex's muscles to reach for.
+        /// </summary>
+        public void PlayFallGuard(int kind, float fade)
+        {
+            if (_phase != Phase.Down || !HasFallGuards)
+            {
+                return;
+            }
+
+            Animancer.Graph.UnpauseGraph();
+            Animancer.Play(Animations.FallGuards[kind], fade, FadeMode.FromStart);
+            AnimateAlways();
+        }
+
         /// <summary>Holds the pose again, as <see cref="EnterDown"/> does, once the body stops flailing.</summary>
         public void StopFlail()
         {

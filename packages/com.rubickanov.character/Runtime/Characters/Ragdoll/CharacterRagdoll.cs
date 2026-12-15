@@ -75,6 +75,10 @@ namespace Rubickanov.Characters
         private FlailClip _flailShown = FlailClip.None;
         private int _flailChoices;
         private int _flailFlights;
+        // The guard clip on the animation and the fall reflex's counts it was played for.
+        private FallGuard _guardShown = FallGuard.None;
+        private int _guardChoices;
+        private int _guardFalls;
         // A replica showing a pose streamed in a frame: kinematic bones placed in LateUpdate, after the root has moved.
         private bool _streamed;
         private bool _streamPending;
@@ -291,6 +295,13 @@ namespace Rubickanov.Characters
             _ragdoll.GoLimp();
             _ragdoll.Push(impulse, point, Config.MaxPushSpeed);
             LieDown();
+            if (!inFlight)
+            {
+                // Awake or switched off as the game says now, before the first step drives.
+                _ragdoll.Limp = Limp;
+                _ragdoll.BeginFall(impulse, point, Animator != null && Animator.HasFallGuards);
+            }
+
             _fallGravity = inFlight;
             FellDown?.Invoke();
         }
@@ -558,6 +569,7 @@ namespace Rubickanov.Characters
             _ragdoll.Drive(dt);
             RagdollWaterStep step = WaterHook?.Step(this, dt) ?? RagdollWaterStep.Float;
             _ragdoll.SetWet(step == RagdollWaterStep.Float ? Float() : step == RagdollWaterStep.Pushed);
+            ShowFallGuard();
             ShowFlail();
             // Only a body lying on the ground or in water rests: hips slow at the top of a flight or hung on
             // something do not. Water of any depth counts: a body floating in water too shallow to swim in has its
@@ -589,7 +601,9 @@ namespace Rubickanov.Characters
                 ? (_ragdoll.Hips.Body.linearVelocity - water).magnitude < Config.WaterRestSpeed
                 : (_ragdoll.Hips.Body.linearVelocity - carried).magnitude < Config.RestSpeed;
             _restTime = lying && slow ? _restTime + dt : 0f;
-            bool rested = _lyingTime >= Config.MinDownTime && _restTime >= Config.RestTime;
+            // A fall reflex still holding the guard or easing finishes before the body gets up.
+            bool reacting = _ragdoll.Fall != null && _ragdoll.Fall.HoldsMuscles;
+            bool rested = _lyingTime >= Config.MinDownTime && _restTime >= Config.RestTime && !reacting;
             bool tooLong = Config.MaxDownTime > 0f && _lyingTime >= Config.MaxDownTime && lying;
             if (StayDown)
             {
@@ -736,7 +750,7 @@ namespace Rubickanov.Characters
                     }
 
                     // The muscles reach for the flail clip as the animation played it this frame, before it is hidden.
-                    if (_ragdoll.ReadsFlailPose)
+                    if (_ragdoll.ReadsPose)
                     {
                         _ragdoll.SamplePose(Time.deltaTime);
                     }
@@ -775,6 +789,7 @@ namespace Rubickanov.Characters
             _searchAgain = 0f;
             _risingByClip = false;
             _flailShown = FlailClip.None;
+            _guardShown = FallGuard.None;
             _fallGravity = false;
             _getUpPending = false;
             _showPending = false;
@@ -863,6 +878,32 @@ namespace Rubickanov.Characters
             {
                 GettingUp?.Invoke(new CharacterGetUp(LiesFaceUp()));
             }
+        }
+
+        // The guard clip the fall reflex reaches for goes on the animation, fading in; once it lets go the pose is
+        // held again, unless the flail plays its own.
+        private void ShowFallGuard()
+        {
+            FallReflex fall = _ragdoll.Fall;
+            if (fall == null || (fall.Guard == _guardShown && fall.Choices == _guardChoices && fall.Falls == _guardFalls))
+            {
+                return;
+            }
+
+            _guardShown = fall.Guard;
+            _guardChoices = fall.Choices;
+            _guardFalls = fall.Falls;
+            if (fall.Guard == FallGuard.None)
+            {
+                if (_ragdoll.Flail == null || _ragdoll.Flail.Clip == FlailClip.None)
+                {
+                    Animator.StopFlail();
+                }
+
+                return;
+            }
+
+            Animator.PlayFallGuard((int)fall.Guard, Config.FallBlendTime);
         }
 
         // The flail clip the reflex follows goes on the animation: a new flight's from its start at once, a new
@@ -1256,7 +1297,7 @@ namespace Rubickanov.Characters
             }
 
             return new Ragdoll(Config, Character.transform, Bones, own,
-                Config.Flail && Animator != null && Animator.HasFlails);
+                Config.Flail && Animator != null && Animator.HasFlails, Config.FallReflex);
         }
     }
 }

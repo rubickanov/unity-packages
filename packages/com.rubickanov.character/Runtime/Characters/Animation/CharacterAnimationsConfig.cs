@@ -138,6 +138,12 @@ namespace Rubickanov.Characters
                  "along the fall, feet first. Played in place and looped. Empty: no flailing.")]
         public ClipTransition[] Flails = { };
 
+        [Header("Fall guards")]
+        [Tooltip("Guard poses a body knocked down on the ground reaches for (RagdollConfig.FallReflex), in this " +
+                 "order: hands to the head, folded over the belly, arms out to catch the fall. Held. Empty: the " +
+                 "body only buckles.")]
+        public ClipTransition[] FallGuards = { };
+
         [Header("Riding")]
         [Tooltip("Optional. Held while riding in or on something whose seat has no pose of its own. Without it " +
                  "such a rider idles.")]

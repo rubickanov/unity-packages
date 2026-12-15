@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Rubickanov.Log;
 using Rubickanov.Rig;
 using Unity.Profiling;
 using UnityEngine;
@@ -41,6 +42,7 @@ namespace Rubickanov.Characters
         public const int ChestIndex = 2;
 
         private static readonly ProfilerMarker DriveMarker = new("Ragdoll.Drive");
+        private static readonly LogChannel Log = LogChannel.Get("Character");
         private static readonly ProfilerMarker ShellMarker = new("Ragdoll.Shell");
 
         // How far a shell's bone may be from the pose for a fall to go on from the shell rather than the pose, m.
@@ -97,6 +99,10 @@ namespace Rubickanov.Characters
         // Only with the flail on: the reflex and the bones' touch.
         private readonly FlailReflex _flail;
         private readonly RagdollTouch[] _touch;
+        private readonly float[] _boneTouch;
+
+        // Only with the fall reflex on.
+        private readonly FallReflex _fall;
         private bool _wet;
         private bool _limp;
 
@@ -107,8 +113,9 @@ namespace Rubickanov.Characters
 
         /// <param name="flail">Whether the muscles flail in the air (<see cref="FlailReflex"/>): the caller has the
         /// clips for it and the config turns it on.</param>
+        /// <param name="fall">Whether a ground fall has the <see cref="FallReflex"/>: the config turns it on.</param>
         public Ragdoll(RagdollConfig config, Transform root, IReadOnlyList<RagdollBone> bones,
-            IReadOnlyList<Collider> own, bool flail = false)
+            IReadOnlyList<Collider> own, bool flail = false, bool fall = false)
         {
             _config = config;
             _root = root;
@@ -162,12 +169,22 @@ namespace Rubickanov.Characters
                 _layers[i] = new int[_colliders[i].Length];
             }
 
-            if (!flail)
+            if (fall)
+            {
+                _fall = new FallReflex(this, config, _bones, _parents, _mass);
+            }
+
+            if (flail)
+            {
+                _flail = new FlailReflex(this, config, _bones, _parents, _mass);
+            }
+
+            if (!flail && !fall)
             {
                 return;
             }
 
-            _flail = new FlailReflex(this, config, _bones, _parents, _mass);
+            _boneTouch = new float[_bones.Length];
             var ownColliders = new HashSet<Collider>(_own);
             foreach (Collider[] colliders in _colliders)
             {
@@ -192,8 +209,17 @@ namespace Rubickanov.Characters
         /// </summary>
         public float Touch { get; private set; }
 
+        /// <summary>The character's name, for logs.</summary>
+        public string Name => _bones[0].transform.root.name;
+
+        /// <summary>The muscles' reflex in a fall on the ground, null when it is off.</summary>
+        public FallReflex Fall => _fall;
+
         /// <summary>Whether the pose should be read every frame: the muscles reach for the flail clip playing.</summary>
         public bool ReadsFlailPose => _flail != null && _flail.State == FlailState.Flailing;
+
+        /// <summary>Whether the pose should be read every frame: the muscles reach for a flail or guard clip playing.</summary>
+        public bool ReadsPose => ReadsFlailPose || (_fall != null && _fall.ReadsPose);
 
         /// <summary>
         /// Limp while true: the flail lets go at once and does not start again, as in water, and the muscles fade to
@@ -223,6 +249,13 @@ namespace Rubickanov.Characters
             if (wet && _flail != null && _flail.HoldsMuscles)
             {
                 _flail.Reset();
+                ReleaseMuscles();
+            }
+
+            if (wet && _fall != null && _fall.HoldsMuscles)
+            {
+                Log.Info($"{Name} in water: the fall reflex lets go");
+                _fall.Reset();
                 ReleaseMuscles();
             }
         }
@@ -288,12 +321,25 @@ namespace Rubickanov.Characters
         private float TakeTouch()
         {
             float force = 0f;
-            foreach (RagdollTouch touch in _touch)
+            for (int i = 0; i < _touch.Length; i++)
             {
-                force += touch.Take();
+                _boneTouch[i] = _touch[i].Take();
+                force += _boneTouch[i];
             }
 
             return force;
+        }
+
+        // The trunk (hips, spine, chest, head) pressed on something in the last step, or the body sleeps on it.
+        private bool TrunkDown()
+        {
+            float force = 0f;
+            for (int i = 0; i <= HeadIndex && i < _boneTouch.Length; i++)
+            {
+                force += _boneTouch[i];
+            }
+
+            return force > _config.FlailTouchForce || Asleep();
         }
 
         public RagdollMode Mode { get; private set; }
@@ -525,6 +571,16 @@ namespace Rubickanov.Characters
             {
                 _flail.Bind();
                 _flail.Reset();
+            }
+
+            if (_fall != null)
+            {
+                _fall.Bind();
+                _fall.Reset();
+            }
+
+            if (_touch != null)
+            {
                 TakeTouch();
                 Touch = 0f;
                 _wet = false;
@@ -574,23 +630,46 @@ namespace Rubickanov.Characters
             }
 
             using ProfilerMarker.AutoScope scope = DriveMarker.Auto();
-            // The reflex holds the drives while it flails or eases; the limp fade waits, and is complete once it lets go.
-            if (_flail != null)
+            // A reflex holds the drives while it flails, falls or eases; the limp fade waits, and is complete once it
+            // lets go. A body that leaves the ground is the flail's.
+            if (_touch != null)
             {
-                float touch = TakeTouch();
-                Touch = touch;
-                if (!_wet && !_limp)
+                Touch = TakeTouch();
+            }
+
+            if (_flail != null && !_wet && !_limp)
+            {
+                // A body knocked over flies only once it is clearly off the ground; tipping over is the fall reflex's.
+                float minAir = _fall != null && _fall.Phase == FallPhase.Falling ? _config.FallFlightTime : 0f;
+                if (_flail.Step(Touch, Asleep(), dt, minAir, out bool flailEnded))
                 {
-                    if (_flail.Step(touch, Asleep(), dt, out bool ended))
+                    if (_fall != null && _fall.HoldsMuscles)
                     {
-                        return;
+                        Log.Info($"{Name} leaves the ground: the flail takes over the fall");
+                        _fall.Reset();
                     }
 
-                    if (ended)
-                    {
-                        ReleaseMuscles();
-                        return;
-                    }
+                    return;
+                }
+
+                if (flailEnded)
+                {
+                    ReleaseMuscles();
+                    return;
+                }
+            }
+
+            if (_fall != null && _fall.HoldsMuscles && !_wet)
+            {
+                if (_fall.Step(!_limp, TrunkDown(), dt, out bool fallEnded))
+                {
+                    return;
+                }
+
+                if (fallEnded)
+                {
+                    ReleaseMuscles();
+                    return;
                 }
             }
 
@@ -653,8 +732,11 @@ namespace Rubickanov.Characters
             Vector3 direction = impulse / magnitude;
             int hit = Nearest(point, out Vector3 surface);
             RagdollMath.Hops(_parents, hit, _config.PushReach, _pushHops);
+            float hitSpeed = hit == HeadIndex
+                ? Mathf.Max(_config.MaxHitBoneSpeed, _config.MaxHeadHitSpeed)
+                : _config.MaxHitBoneSpeed;
             float left = RagdollMath.SpreadPush(_masses, _pushHops, _config.PushFalloff, magnitude * 0.5f,
-                _config.MaxHitBoneSpeed, _pushSpeeds);
+                hitSpeed, _pushSpeeds);
             Vector3 shared = direction * ((magnitude * 0.5f + left) / _mass);
             for (int i = 0; i < _bones.Length; i++)
             {
@@ -670,6 +752,21 @@ namespace Rubickanov.Characters
                     body.AddForce(direction * _pushSpeeds[i], ForceMode.VelocityChange);
                 }
             }
+        }
+
+        /// <summary>
+        /// Starts the <see cref="FallReflex"/> of an active body knocked down on the ground by
+        /// <paramref name="impulse"/> (N·s) at <paramref name="point"/>; awake unless <see cref="Limp"/>.
+        /// <paramref name="guards"/>: the guard clips are there to reach for. Nothing with the reflex off.
+        /// </summary>
+        public void BeginFall(Vector3 impulse, Vector3 point, bool guards)
+        {
+            if (_fall == null || Mode != RagdollMode.Active)
+            {
+                return;
+            }
+
+            _fall.Begin(Nearest(point, out _), impulse, !_limp, guards);
         }
 
         // The bone whose colliders come nearest point, and the nearest point on them.
@@ -975,6 +1072,16 @@ namespace Rubickanov.Characters
             {
                 _flail.Bind();
                 _flail.Reset();
+            }
+
+            if (_fall != null)
+            {
+                _fall.Bind();
+                _fall.Reset();
+            }
+
+            if (_touch != null)
+            {
                 TakeTouch();
                 Touch = 0f;
                 _wet = false;

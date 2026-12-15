@@ -114,7 +114,11 @@ namespace Rubickanov.Characters
         /// muscles; false once it has let go, <paramref name="ended"/> on the step it let go after easing.
         /// Ported from Sinew Control/FlailReflex.cs Step.
         /// </summary>
-        public bool Step(float pressing, bool resting, float dt, out bool ended)
+        public bool Step(float pressing, bool resting, float dt, out bool ended) =>
+            Step(pressing, resting, dt, 0f, out ended);
+
+        /// <summary>As above; a flight starts only after <paramref name="minAirTime"/> s in the air if longer than the config's.</summary>
+        public bool Step(float pressing, bool resting, float dt, float minAirTime, out bool ended)
         {
             using ProfilerMarker.AutoScope scope = StepMarker.Auto();
             ended = false;
@@ -126,7 +130,7 @@ namespace Rubickanov.Characters
                 case FlailState.Flailing when touching:
                     BeginEase();
                     break;
-                case FlailState.Off when AirTime >= _config.FlailAirTime:
+                case FlailState.Off when AirTime >= Mathf.Max(_config.FlailAirTime, minAirTime):
                 case FlailState.Easing when AirTime >= _config.FlailAgainTime:
                     BeginFlail();
                     break;

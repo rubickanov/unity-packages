@@ -63,7 +63,7 @@ Runtime/
     ├── Animation/          CharacterAnimator, CharacterAnimationsConfig, HandShape, GetUpPoses, PoseInertia, StrideMarkers
     │   └── IK/             CharacterRig + config, FootPlacement, HeadLook, TurnLean, SwimPose, GetUpContacts, MountLimbs
     ├── Ragdoll/            CharacterRagdoll (+ .GetUp: nearest-frame get-up), Ragdoll, RagdollBone, RagdollConfig,
-    │                       GetUpSpot, FlailReflex, RagdollTouch, ShellContact (+ ShellHit), CharacterGetUp
+    │                       GetUpSpot, FlailReflex, FallReflex, RagdollTouch, ShellContact (+ ShellHit), CharacterGetUp
     ├── Climb/              CharacterClimb, IClimbable, ClimbPoint
     └── Hooks/              what the game implements: input source, mount, water, foot ground, footprints, solid
 └── Netcode/                optional module (NGO): NetworkCharacter, CharacterNetSnapshot, part writer/reader,
@@ -91,6 +91,8 @@ A feature is off until the game turns it on: swimming needs a `Water`, footprint
 | `RagdollConfig.FallTime` | `0`: a long fall stays upright until it lands | `1`: after 1 s of falling the body goes down into its ragdoll in the air |
 | `RagdollConfig.SafeSpot` | `false`: the capsule stands on the ground under the hips | `true`: `GetUpSpot` looks round that point in rings (`SpotStep` × `SpotRings` × 8) for stable ground, out of walls, with room to stand and nothing fixed over the lying head; with none the body stays down, looks again every `SpotRetry` and gets up where it lies after `SpotGiveUp` from the fall |
 | `RagdollConfig.Flail` | `false`: in the air the body holds the pose it fell in and fades to limp over `LimpTime` | `true` (with three `CharacterAnimationsConfig.Flails` clips: head first, along the fall, feet first): `FlailReflex` drives the joints toward the flail clip's pose (`FlailStrength` × peak torque, `FlailHz`), the clip chosen by the pelvis's up every `FlailChooseTime`; a touch over `FlailTouchForce` eases them to limp over `FlailEaseTime` (arms `FlailArmsTime`); water lets go at once. Bones get a `RagdollTouch` only then |
+| `RagdollConfig.FallReflex` | `false`: knocked down on the ground the body holds the pose it fell in and fades to limp over `LimpTime` (tips over as a plank) | `true`: `FallReflex` (see «Fall reflex») folds the body where the blow lands, buckles the legs first and, awake and with three `CharacterAnimationsConfig.FallGuards` clips, reaches for a guard pose; a limp body only crumples |
+| `RagdollConfig.MaxHeadHitSpeed` | `6` (as `MaxHitBoneSpeed`) | higher: a push landing on the head snaps it back harder (e.g. a thrown bottle) |
 | `CharacterAnimationsConfig.GetUps` (+ `GetUpPoses`) | empty: the body gets up by `GetUpFaceUp` / `GetUpFaceDown`, the clip held on the ragdoll's pose and blended in over `GetUpBlendTime` | a list of get-up clips and their baked `GetUpPoses`: the get-up starts from the frame, clip and heading nearest the lying body (see Nearest-frame get-up) |
 | `CharacterAnimationsConfig.InertialGetUp` (and `InertialJump`, `InertialLand`, `InertialTurn`, `InertialWaterEntry`) | `false`: clips cross-fade | `true` (with a `PoseInertia` on the model, `CharacterAnimator.Inertia`): the new clip plays at once and the offset to the old pose dies away over `GetUpInertia` / `SwitchInertia` s, keeping its velocity |
 | `ThresholdClip.Mirrored` in `Jumps` / `MovingLands` / `StandingLands` (+ `AlternateWindow`, `Lead`) | unset: every jump plays `Animation` | set (a humanoid clip imported again with Mirror): a jump within `AlternateWindow` s of the last landing takes the other side from the jump before, so hops in a row change legs; a later one takes the side whose `Lead` (foot ahead on the first frame) matches the feet shown; its landing follows that side; a walk off a ledge starts from `Animation` |
@@ -161,6 +163,30 @@ ragdoll.Throw(seatVelocity + Vector3.up * 2f);
 // What the player asked for this step, before walls and slopes (e.g. to push a ball).
 Vector3 wanted = motor.WantedVelocity;
 ```
+
+## Fall reflex
+
+`RagdollConfig.FallReflex` on: a body knocked down on the ground (`Knockdown`, not a fall from a height or a throw off a
+vehicle) is driven by `FallReflex` on the machine that simulates it; replicas see it in the streamed bones. Phases
+(`Rubickanov.Rig.FallMath`, tested in `FallMathTests`):
+
+- **Impact** (`FallImpactTime`): the bone the blow lands on and the bones `FallImpactReach` joints from it lose their
+  drive, so the blow folds the body there (a head hit snaps the head back); the rest keeps `FallToneWeight`.
+- **Buckle** (`FallBuckleTime`): the thighs and shins give first, so the knees fold and the body sinks instead of tipping
+  as a plank. Awake with guard clips, the legs bend into the guard's crouch as they give.
+- **Guard** (until the trunk — hips, spine, chest, head — touches, at most `FallGuardTime`): awake, the spine, chest, head
+  and arms reach for a guard clip's pose with `FallGuardStrength` × the joint's `FlailPeakTorque` (the flail's stiffness
+  and damping): `Head` (hands to the head) for a hit on the head or an arm, `Catch` (arms out ahead) when the push is
+  along the way the body faces past `FallCatchAlong` or mid-fall the chest faces the ground past `FallCatchFacing`, else
+  `Belly` (folded over, hands to the belly). The clip plays on the character's animation (`PlayFallGuard`, fading in
+  over `FallBlendTime`); `SamplePose` reads it every frame while `Ragdoll.ReadsPose`.
+- **Ground**: a head or belly guard holds at `FallGroundStrength` for `FallGroundHold`, then the muscles ease to limp over
+  `FallEaseTime`, the arms over `FallArmsTime`. The body gets up only once the reflex has let go.
+
+A body limp by the game (`CharacterRagdoll.Limp`: asleep, fainted, dead) only crumples: impact and buckle, the trunk
+and arms sagging to nothing over `FallUnconsciousTime`; going limp mid-fall drops the guard. A body in the air longer
+than `FallFlightTime` is the `FlailReflex`'s from then on; water lets go at once. Without guard clips the body still
+buckles. The clips are held poses; the hands and feet show the clip's pose too, as with the flail.
 
 ## Shell
 

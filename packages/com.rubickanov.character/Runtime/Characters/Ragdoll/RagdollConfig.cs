@@ -33,6 +33,8 @@ namespace Rubickanov.Characters
         [Tooltip("The fastest a push sends the bone it lands on, m/s over the whole body. The rest goes to the " +
                  "whole body, so a light limb is not torn off its joint.")]
         [Min(0)] public float MaxHitBoneSpeed = 6f;
+        [Tooltip("The same for a push on the head, m/s: a smack snaps it back harder. Below MaxHitBoneSpeed: that.")]
+        [Min(0)] public float MaxHeadHitSpeed = 6f;
         [Tooltip("How many joints from the bone it lands on a push spreads.")]
         [Range(0, 4)] public int PushReach = 2;
         [Tooltip("A push's change of speed on a bone, times this for every joint it is from the bone it lands on.")]
@@ -126,6 +128,46 @@ namespace Rubickanov.Characters
         public float[] FlailPeakTorque = { 250f, 200f, 40f, 80f, 70f, 80f, 70f, 250f, 220f, 250f, 220f };
         [Tooltip("The body mass the peak torques are for, kg; they scale with the ragdoll's mass over it.")]
         [Min(1)] public float FlailPeakMass = 70f;
+
+        [Header("Fall reflex")]
+        [Tooltip("Knocked off its feet on the ground, the body does not tip over as a plank: the blow folds it where " +
+                 "it lands, the legs give first, and an awake body reaches for a guard clip's pose " +
+                 "(CharacterAnimationsConfig.FallGuards: hands to the head, over the belly, or out to catch the fall); " +
+                 "on the ground a head or belly guard holds, then it eases to limp. Limp bodies only crumple. Off: the " +
+                 "body holds the pose it fell in and fades over LimpTime (the default; a game turns it on).")]
+        public bool FallReflex;
+        [Tooltip("The bone a blow lands on and the bones this many joints from it go soft for FallImpactTime, s.")]
+        [Range(0, 4)] public int FallImpactReach = 1;
+        [Min(0)] public float FallImpactTime = 0.1f;
+        [Tooltip("The legs' muscle weight goes from FallToneWeight to limp over this long, s: the knees fold first.")]
+        [Min(0)] public float FallBuckleTime = 0.15f;
+        [Tooltip("The muscle weight a fall starts from, where nothing else drives (the legs, an unguarded trunk).")]
+        [Range(0, 1)] public float FallToneWeight = 0.5f;
+        [Tooltip("A limp (unconscious) body's trunk and arms sag to nothing over this long, s.")]
+        [Min(0)] public float FallUnconsciousTime = 0.3f;
+        [Tooltip("The guard's ceiling while falling, a share of each joint's peak torque (FlailPeakTorque).")]
+        [Range(0, 1)] public float FallGuardStrength = 0.45f;
+        [Tooltip("A bone the blow folded comes back to the guard over this long after the impact, s.")]
+        [Min(0)] public float FallGuardRampTime = 0.12f;
+        [Tooltip("The guard reaches until the trunk touches the ground, or this long at most, s.")]
+        [Min(0)] public float FallGuardTime = 1f;
+        [Tooltip("A guard clip fades in over this long, s.")]
+        [Min(0)] public float FallBlendTime = 0.15f;
+        [Tooltip("A falling body flails only after this long in the air, s (FlailAirTime otherwise): a knock that " +
+                 "tips it over stays the fall reflex's, one that throws it flies.")]
+        [Min(0)] public float FallFlightTime = 0.5f;
+        [Tooltip("Mid-fall the chest is checked this often, s: facing the ground more than FallCatchFacing, the arms " +
+                 "go out to catch the fall.")]
+        [Min(0.02f)] public float FallChooseTime = 0.1f;
+        [Range(-1, 1)] public float FallCatchFacing = 0.5f;
+        [Tooltip("A push this far along the way the body faces (1: straight ahead, from behind) catches the fall.")]
+        [Range(-1, 1)] public float FallCatchAlong = 0.3f;
+        [Tooltip("On the ground a head or belly guard holds this long, s, at FallGroundStrength.")]
+        [Min(0)] public float FallGroundHold = 1.2f;
+        [Range(0, 1)] public float FallGroundStrength = 0.25f;
+        [Tooltip("Then the muscles ease to limp over this long, s; the arms over FallArmsTime.")]
+        [Min(0)] public float FallEaseTime = 0.2f;
+        [Min(0)] public float FallArmsTime = 0.5f;
 
         [Header("Water")]
         [Tooltip("Lift of a bone fully under water as a share of its weight. Above 1 floats.")]
