@@ -186,7 +186,16 @@ namespace Rubickanov.Characters
         // The last frame was culled: the parts start again from the pose shown.
         private bool _culled;
 
-        private void LateUpdate() => UpdateRig(Time.deltaTime);
+        private void LateUpdate()
+        {
+            // Under the animation LOD the rig steps with the clips: held frames wait, the next one takes their time.
+            if (Animator.Held)
+            {
+                return;
+            }
+
+            UpdateRig(Animator.LodRate > 0f && Animator.StepTime > 0f ? Animator.StepTime : Time.deltaTime);
+        }
 
         private void UpdateRig(float deltaTime)
         {

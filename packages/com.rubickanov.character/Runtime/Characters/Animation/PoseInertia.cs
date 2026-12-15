@@ -83,6 +83,12 @@ namespace Rubickanov.Characters
         /// </summary>
         public bool Paused { get; set; }
 
+        /// <summary>
+        /// The animation LOD held the bones this frame (<see cref="CharacterAnimator.Held"/>): nothing is laid over
+        /// them, the offset goes on with its clock at the next evaluation.
+        /// </summary>
+        public bool Held { get; set; }
+
         /// <summary>An offset is being laid over the pose.</summary>
         public bool Active => _active;
 
@@ -111,6 +117,11 @@ namespace Rubickanov.Characters
             if (Paused)
             {
                 OnDisable();
+                return;
+            }
+
+            if (Held)
+            {
                 return;
             }
 

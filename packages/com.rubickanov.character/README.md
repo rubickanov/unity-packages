@@ -393,6 +393,26 @@ ahead). Strafes whose feet never pass each other that far have no strides and st
 clips = add them to the mixers and rebuild the markers** (beach: Game/Builders/Build Stride Markers). A clip baked
 under its name but with another length or frame count warns once and starts from the start.
 
+## Animation LOD
+
+A far character the camera still sees can write its bones less often. The game sets `CharacterAnimator.LodRate`
+(times a second; 0, the default, is every frame) and `LodPhase` (0–3, quarters of the interval, to spread the work)
+each frame before the animator's `Update`, from its own distance rule:
+
+```csharp
+// e.g. past 25 m 30 Hz, past 45 m 15 Hz; a per-character phase so evaluations spread over frames
+animator.LodRate = distance > 45f ? 15f : distance > 25f ? 30f : 0f;
+animator.LodPhase = index & 3;
+```
+
+The rate is in Hz, not frames: a frame evaluates when it is the first in a new slot of `1 / LodRate` s (shifted by the
+phase), so at 30 fps a 30 Hz rate is every frame and 15 Hz every 2nd. Between evaluations the Animator is off and the
+bones stay as last drawn (`Held`, and `Culled` with it); the Animancer graph plays on, so clip times, fades and events
+keep their speed. `StepTime` is the time the clips advanced since the last evaluation: `CharacterRig` waits on held
+frames and steps by it, `PoseInertia` waits. A held body that falls (`Knockdown`, `Throw`) or gets up is evaluated
+first (`Redraw`) and leaves the LOD; it is ignored while lying, getting up, turning in place or with the graph paused.
+Held frames let the planted foot travel with the body until the next evaluation (the body's path over those frames).
+
 ## Integration
 
 What stays in each game: reading its own input and camera, the glue and parts of its network character, interaction

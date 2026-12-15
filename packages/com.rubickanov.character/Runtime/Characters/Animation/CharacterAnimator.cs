@@ -145,6 +145,30 @@ namespace Rubickanov.Characters
         /// </summary>
         public bool Culled { get; private set; }
 
+        /// <summary>
+        /// Animation LOD for a far drawn character: the Animator writes the bones this many times a second (0: every
+        /// frame), the frames between leave them as last drawn (<see cref="Held"/>) while the clips' time runs on, so
+        /// they keep their speed. Ignored while lying, getting up or turning in place (root motion turns the model).
+        /// </summary>
+        public float LodRate { get; set; }
+
+        /// <summary>Offset of this character's evaluations, in quarters of the LOD's interval (spreads the work).</summary>
+        public int LodPhase { get; set; }
+
+        /// <summary>
+        /// The LOD skipped this frame's evaluation: the bones are as last drawn, <see cref="Culled"/> is set as
+        /// well, and whatever poses on top waits for the next evaluation without starting afresh.
+        /// </summary>
+        public bool Held { get; private set; }
+
+        /// <summary>Seconds the clips advanced since the bones were last written: the frame's time, 0 when held.</summary>
+        public float StepTime { get; private set; }
+
+        // The LOD turned the Animator off, the time since the last evaluation and the interval slot it fell in.
+        private bool _lodOff;
+        private float _lodCarry;
+        private long _lodSlot = long.MinValue;
+
         /// <summary>The ragdoll is the body: nothing here plays until a get-up.</summary>
         public bool IsDown => _phase == Phase.Down;
 
@@ -454,6 +478,11 @@ namespace Rubickanov.Characters
 
         private void OnDisable()
         {
+            if (Animancer != null && Animancer.IsGraphInitialized)
+            {
+                EndLod();
+            }
+
             Culled = false;
             if (Animancer != null && Animancer.Animator != null)
             {
@@ -487,8 +516,12 @@ namespace Rubickanov.Characters
             EasePoses(Time.deltaTime);
             // The motor steps at a fixed rate; smoothing here keeps the blend from stepping with it.
             CharacterMotion motion = Source.Motion;
-            // The feet shown also pick a jump's side (ThresholdClip.Lead).
-            TrackReach();
+            // The feet shown also pick a jump's side (ThresholdClip.Lead); held bones say nothing of their pace.
+            if (!Held)
+            {
+                TrackReach();
+            }
+
             UpdateStride(motion);
             // The mixer walks the model: with the hips turned onto the walk, the velocity in their frame.
             Vector2 target = TurnedBy(PlanarVelocity(motion), -_stride);
@@ -547,6 +580,62 @@ namespace Rubickanov.Characters
             }
 
             ChooseCulling();
+            ChooseLod();
+        }
+
+        // Before the Animator runs: on a due frame the Animator writes the bones as ever; on the frames between it is
+        // off and the bones stay as last drawn. The graph plays on all the while (clip times, fades, events), so a due
+        // frame shows the pose the clips are at now. Due is the first frame in each new slot of 1 / LodRate seconds
+        // (shifted by the phase), so the rate holds in Hz whatever the frame rate.
+        private void ChooseLod()
+        {
+            float dt = Time.deltaTime;
+            if (LodRate <= 0f || dt <= 0f || IsLyingOrRising || _phase == Phase.Turning || !Animancer.Graph.IsGraphPlaying)
+            {
+                EndLod();
+                StepTime = dt;
+                return;
+            }
+
+            _lodCarry += dt;
+            double interval = 1.0 / LodRate;
+            long slot = (long)System.Math.Floor(Time.timeAsDouble / interval + (LodPhase + 0.5) * 0.25);
+            bool due = slot != _lodSlot;
+            Animator animator = Animancer.Animator;
+            if (!due && animator.enabled)
+            {
+                animator.keepAnimatorStateOnDisable = true;
+                animator.writeDefaultValuesOnDisable = false;
+                animator.enabled = false;
+                _lodOff = true;
+            }
+            else if (due && _lodOff)
+            {
+                animator.enabled = true;
+                _lodOff = false;
+            }
+
+            Held = !due;
+            StepTime = due ? _lodCarry : 0f;
+            if (due)
+            {
+                _lodCarry = 0f;
+                _lodSlot = slot;
+            }
+        }
+
+        // Back to every frame.
+        private void EndLod()
+        {
+            if (_lodOff)
+            {
+                Animancer.Animator.enabled = true;
+                _lodOff = false;
+            }
+
+            _lodCarry = 0f;
+            _lodSlot = long.MinValue;
+            Held = false;
         }
 
         // Before the Animator runs: may it skip the bones this frame, and how they stand as last drawn.
@@ -578,11 +667,13 @@ namespace Rubickanov.Characters
         /// </summary>
         public void Redraw()
         {
-            if (!Culled)
+            if (!Culled && !Held)
             {
                 return;
             }
 
+            // A held Animator writes nothing: on again first.
+            EndLod();
             AnimateAlways();
             Animancer.Evaluate();
             Culled = false;
@@ -629,10 +720,11 @@ namespace Rubickanov.Characters
 
         private void LateUpdate()
         {
-            Culled = CheckCulled();
+            Culled = Held || CheckCulled();
             if (Inertia != null)
             {
-                Inertia.Paused = Culled;
+                Inertia.Paused = Culled && !Held;
+                Inertia.Held = Held;
             }
 
             if (!Culled)
@@ -951,6 +1043,7 @@ namespace Rubickanov.Characters
         /// </summary>
         public void EnterDown()
         {
+            EndLod();
             _phase = Phase.Down;
             _airTime = 0f;
             _fallSpeed = 0f;
@@ -995,6 +1088,7 @@ namespace Rubickanov.Characters
                 return;
             }
 
+            EndLod();
             Animancer.Graph.UnpauseGraph();
             Animancer.Play(Animations.Flails[kind], fade, FadeMode.FromStart);
             AnimateAlways();
@@ -1056,6 +1150,7 @@ namespace Rubickanov.Characters
         /// </summary>
         public AnimancerState PlayGetUp(bool faceUp, bool moveBody)
         {
+            EndLod();
             Animancer.Graph.UnpauseGraph();
             AlignModel();
             DropHold();
@@ -1094,6 +1189,7 @@ namespace Rubickanov.Characters
         /// </summary>
         public AnimancerState PlayGetUpAt(int index, float time, float standTime, bool moveBody, PoseInertia inertia)
         {
+            EndLod();
             Animancer.Graph.UnpauseGraph();
             AlignModel();
             DropHold();
@@ -1170,6 +1266,7 @@ namespace Rubickanov.Characters
                 return false;
             }
 
+            EndLod();
             Animancer.Graph.UnpauseGraph();
             AlignModel();
             DropHold();
@@ -1191,6 +1288,7 @@ namespace Rubickanov.Characters
         {
             if (_phase is Phase.GettingUp or Phase.Down)
             {
+                EndLod();
                 Animancer.Graph.UnpauseGraph();
                 PlayLocomotion(Animations.GetUpBlendOut);
             }

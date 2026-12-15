@@ -277,7 +277,7 @@ namespace Rubickanov.Characters
                 CarrierMotion(Character.Motor.TransientPosition, out platform, out _);
             }
 
-            else if (Animator.Culled)
+            else if (Animator.Culled || Animator.Held)
             {
                 FreshPose();
             }
@@ -326,7 +326,7 @@ namespace Rubickanov.Characters
                 return;
             }
 
-            if (Animator.Culled)
+            if (Animator.Culled || Animator.Held)
             {
                 FreshPose();
             }
