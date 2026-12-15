@@ -216,7 +216,7 @@ namespace Rubickanov.Characters
             Step(_left, config, root, up, grounded, true);
             Step(_right, config, root, up, grounded, false);
             float reach = Mathf.Min(Reach(_left, up), Reach(_right, up));
-            float pelvis = (float)_pelvis.Step(Mathf.Min(left, right, 0f, reach), config.PelvisSpring, deltaTime);
+            float pelvis = (float)_pelvis.Step(Mathf.Min(Mathf.Min(left, right), Mathf.Min(0f, reach)), config.PelvisSpring, deltaTime);
             // A placed foot is pinned: the hips never lag so far that its leg falls short of it.
             if (reach < 0f)
             {

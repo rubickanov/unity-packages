@@ -230,10 +230,21 @@ namespace Rubickanov.Characters
 
         private void Want(ArmsPose pose)
         {
-            if (pose != null && _poses.FindIndex(p => p.Pose == pose) < 0)
+            if (pose == null)
             {
-                _poses.Add((pose, 0f));
+                return;
             }
+
+            // A loop, not FindIndex: its lambda would capture pose and allocate every call.
+            for (int i = 0; i < _poses.Count; i++)
+            {
+                if (_poses[i].Pose == pose)
+                {
+                    return;
+                }
+            }
+
+            _poses.Add((pose, 0f));
         }
 
         private void PoseWeight(AnimationClip clip, float weight)

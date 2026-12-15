@@ -328,12 +328,12 @@ namespace Rubickanov.Characters
                 foreach (Collider collider in _colliders[HeadIndex])
                 {
                     Vector3 scale = collider.transform.lossyScale;
-                    float size = Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+                    float size = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
                     radius = Mathf.Max(radius, collider switch
                     {
                         SphereCollider sphere => sphere.radius * size,
                         CapsuleCollider capsule => capsule.radius * size,
-                        BoxCollider box => Mathf.Min(box.size.x, box.size.y, box.size.z) * 0.5f * size,
+                        BoxCollider box => Mathf.Min(box.size.x, Mathf.Min(box.size.y, box.size.z)) * 0.5f * size,
                         _ => 0f,
                     });
                 }
