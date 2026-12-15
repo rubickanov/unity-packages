@@ -66,7 +66,7 @@ namespace Rubickanov.DevConsole
         /// <summary>One frame's work: runs the commands whose chords went down this frame. Update's, apart for tests.</summary>
         internal void Tick(CommandRegistry registry, Keyboard? keyboard)
         {
-            var bindings = registry.Bindings.Bindings;
+            var bindings = registry.Bindings.All;
             if (bindings.Count == 0) return;
             if (keyboard == null) return;
 

@@ -17,6 +17,9 @@ namespace Rubickanov.DevConsole
         /// <summary>All bindings.</summary>
         public IReadOnlyDictionary<KeyChord, string> Bindings => _bindings;
 
+        // The concrete dictionary: its foreach takes the struct enumerator, the interface's is boxed every call.
+        internal Dictionary<KeyChord, string> All => _bindings;
+
         internal BindingRegistry(Action save)
         {
             _save = save;
