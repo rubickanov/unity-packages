@@ -35,7 +35,7 @@ namespace Rubickanov.Characters.Netcode
         [Min(0)] public float StateWait = 0.5f;
 
         // The simulator of the ragdoll when it is not the owner's, and how many hand-overs there were.
-        private struct RagdollLend : INetworkSerializeByMemcpy
+        internal struct RagdollLend : INetworkSerializeByMemcpy
         {
             public ulong Simulator;
             public ushort Count;
