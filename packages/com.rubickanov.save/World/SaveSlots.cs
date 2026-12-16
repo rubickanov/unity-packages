@@ -197,7 +197,10 @@ namespace Rubickanov.Save.World
             }
         }
 
-        /// <summary>Every file of the slot. False (and told) for a slot open in a world, a refused slot or no such slot.</summary>
+        /// <summary>
+        /// Every file of the slot, a refused one's too: the player asked for it. False (and told) for a slot open in a
+        /// world or no such slot.
+        /// </summary>
         public async UniTask<bool> DeleteAsync(string slot)
         {
             if (!IsSlotId(slot))
@@ -218,13 +221,6 @@ namespace Rubickanov.Save.World
             await state.Turn.WaitAsync().ConfigureAwait(false);
             try
             {
-                Picked picked = await SlotReading.ReadAsync(Store, Area, slot, _known, false);
-                if (picked.Refused != null)
-                {
-                    LogError($"{slot} is not deleted: {picked.Refused}");
-                    return false;
-                }
-
                 IReadOnlyList<SaveEntry> entries = await Store.ListAsync(Area, slot + "/");
                 for (int i = 0; i < entries.Count; i++)
                 {

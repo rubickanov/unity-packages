@@ -153,13 +153,28 @@ namespace Rubickanov.Save.Tests.World
             bool saved = Pump(older.World, older.World.SaveAsync());
             bool renamed = Wait(older.Slots.RenameAsync(slot, "other"));
             older.World.Close();
-            bool deleted = Wait(older.Slots.DeleteAsync(slot));
 
             Assert.That(report.Refused, Does.Contain("a v2; this build knows v1"));
             Assert.That(older.A, Is.EqualTo(0), "nothing restored");
-            Assert.That((saved, renamed, deleted), Is.EqualTo((false, false, false)));
+            Assert.That((saved, renamed), Is.EqualTo((false, false)));
             Assert.That(Digest(), Is.EqualTo(before), "not a byte changed");
             Assert.That(Wait(older.Slots.FindAsync(slot)).Refused, Does.Contain("a v2"));
+        }
+
+        [Test]
+        public void DeleteAsync_ASlotNewerThanTheBuild_IsDeleted()
+        {
+            Game newer = Started(out string slot, aVersion: 2);
+            Saved(newer);
+            newer.World.Close();
+
+            Game older = Loaded(slot, out SaveReport report);
+            older.World.Close();
+            bool deleted = Wait(older.Slots.DeleteAsync(slot));
+
+            Assert.That(report.Refused, Does.Contain("a v2"));
+            Assert.That(deleted, Is.True);
+            Assert.That(Wait(older.Slots.ListAsync()), Is.Empty);
         }
 
         [Test]
