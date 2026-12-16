@@ -57,6 +57,36 @@ namespace Rubickanov.Save.Tests
         }
 
         [Test]
+        public void DeleteAsync_LastFileOfItsFolders_TheEmptyFoldersGoTheAreasStays()
+        {
+            var last = new SaveKey(Seasons, "mine/art/box.png");
+            var beside = new SaveKey(Seasons, "other/season.json");
+            _store.WriteAsync(last, new byte[1]).GetAwaiter().GetResult();
+            _store.WriteAsync(beside, new byte[1]).GetAwaiter().GetResult();
+
+            _store.DeleteAsync(last).GetAwaiter().GetResult();
+
+            Assert.That(Directory.Exists(Path.Combine(_folder, "Seasons", "mine")), Is.False);
+            Assert.That(File.Exists(_store.Describe(beside)), Is.True);
+            _store.DeleteAsync(beside).GetAwaiter().GetResult();
+            Assert.That(Directory.Exists(Path.Combine(_folder, "Seasons")), Is.True, "the area's own folder stays");
+            Assert.That(Directory.EnumerateFileSystemEntries(Path.Combine(_folder, "Seasons")), Is.Empty);
+        }
+
+        [Test]
+        public void DeleteAsync_FileBesideOthers_ItsFolderStays()
+        {
+            var gone = new SaveKey(Seasons, "mine/season.json");
+            var kept = new SaveKey(Seasons, "mine/art/box.png");
+            _store.WriteAsync(gone, new byte[1]).GetAwaiter().GetResult();
+            _store.WriteAsync(kept, new byte[1]).GetAwaiter().GetResult();
+
+            _store.DeleteAsync(gone).GetAwaiter().GetResult();
+
+            Assert.That(_store.ReadAsync(kept).GetAwaiter().GetResult(), Is.EqualTo(new byte[1]));
+        }
+
+        [Test]
         public void ListAsync_AreaAtTheRoot_SkipsOtherAreasAndFolders()
         {
             Directory.CreateDirectory(_folder);

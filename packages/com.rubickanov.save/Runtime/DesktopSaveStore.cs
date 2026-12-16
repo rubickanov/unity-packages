@@ -56,7 +56,17 @@ namespace Rubickanov.Save
             Io(() =>
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllBytes(temp, bytes);
+                try
+                {
+                    File.WriteAllBytes(temp, bytes);
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    // A delete beside it took the folder as it emptied: made again once.
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllBytes(temp, bytes);
+                }
+
                 if (File.Exists(path))
                 {
                     File.Replace(temp, path, null);
@@ -83,8 +93,35 @@ namespace Rubickanov.Save
                 }
 
                 File.Delete(path);
+                DropEmptyFolders(Path.GetDirectoryName(path), Path.Combine(_root, key.Area.Folder));
                 return true;
             }));
+        }
+
+        // The folders a delete left empty go, up to the area's own folder, which stays.
+        private static void DropEmptyFolders(string folder, string areaPath)
+        {
+            string stop = Path.GetFullPath(areaPath).TrimEnd(Path.DirectorySeparatorChar);
+            string at = folder == null ? null : Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar);
+            while (at != null && at.Length > stop.Length && at.StartsWith(stop, StringComparison.Ordinal))
+            {
+                try
+                {
+                    if (Directory.EnumerateFileSystemEntries(at).GetEnumerator().MoveNext())
+                    {
+                        return;
+                    }
+
+                    Directory.Delete(at);
+                }
+                catch (IOException)
+                {
+                    // Something was written into it meanwhile: it stays.
+                    return;
+                }
+
+                at = Path.GetDirectoryName(at);
+            }
         }
 
         public UniTask<SaveEntry?> FindAsync(SaveKey key, CancellationToken ct = default)
