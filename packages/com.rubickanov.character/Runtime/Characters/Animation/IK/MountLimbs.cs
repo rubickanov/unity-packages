@@ -8,7 +8,7 @@ namespace Rubickanov.Characters
 {
     /// <summary>
     /// Hands and feet on the holds of the seat a character rides in (<see cref="ICharacterMount"/>), such as a
-    /// sled's rope or a plough's footboard. Each limb with a target reaches it, bending as the pose bends it; a limb
+    /// sled's rope or a plough's footboard. Each limb with a target reaches it, bending as the pose bends it or the seat hints; a limb
     /// without one stays as the clip has it; a hand on a hold closes into the seat's hand shape. Reaches in over <see cref="CharacterRigConfig.MountReachTime"/> after
     /// sitting down rather than snapping onto the holds.
     /// </summary>
@@ -66,7 +66,7 @@ namespace Rubickanov.Characters
         private readonly Palm _rightPalm;
         private readonly Limb _leftFoot;
         private readonly Limb _rightFoot;
-        // The chest's frame for a seat's elbow hint: up from the hips to the neck, across the shoulders.
+        // The body's frame for a seat's elbow and knee hints: up from the hips to the neck, across the shoulders or hips.
         private readonly Transform _hips, _neck;
         // 0 when the character has just sat down, 1 once the limbs are on the holds.
         private float _reach;
@@ -125,11 +125,14 @@ namespace Rubickanov.Characters
                 return;
             }
 
-            Reach(_leftFoot, mount.LeftFoot, weight);
-            Reach(_rightFoot, mount.RightFoot, weight);
+            Vector3 knees = mount.KneeHint;
+            Vector3? leftKnee = BendPoint(_leftFoot, _rightFoot, false, mount.LeftFoot, knees);
+            Vector3? rightKnee = BendPoint(_rightFoot, _leftFoot, true, mount.RightFoot, knees);
+            Reach(_leftFoot, mount.LeftFoot, leftKnee, weight);
+            Reach(_rightFoot, mount.RightFoot, rightKnee, weight);
             Vector3 elbows = mount.ElbowHint;
-            Vector3? leftHint = ElbowPoint(false, mount.LeftHand, elbows);
-            Vector3? rightHint = ElbowPoint(true, mount.RightHand, elbows);
+            Vector3? leftHint = BendPoint(_leftHand, _rightHand, false, mount.LeftHand, elbows);
+            Vector3? rightHint = BendPoint(_rightHand, _leftHand, true, mount.RightHand, elbows);
             if (config.MountGrip == MountGrip.Wrist)
             {
                 Reach(_leftHand, mount.LeftHand, leftHint, weight);
@@ -513,19 +516,17 @@ namespace Rubickanov.Characters
             }
         }
 
-        // A point the elbow of a hand on target bends toward: off the middle of the reach from the shoulder, along hint
-        // in the chest's frame as the bones have it now (x out to the arm's side, y up the spine, z ahead). Null for no
-        // hint, no target or a chest without its frame: the pose bends the elbow then.
-        private Vector3? ElbowPoint(bool right, Transform target, Vector3 hint)
+        // A point the elbow or knee of a limb on target bends toward: off the middle of the reach from the limb's root,
+        // along hint in the body's frame as the bones have it now (x out to the limb's side, y up the spine, z ahead).
+        // Null for no hint, no target or a body without its frame: the pose bends the limb then.
+        private Vector3? BendPoint(Limb limb, Limb other, bool right, Transform target, Vector3 hint)
         {
-            Limb limb = right ? _rightHand : _leftHand;
-            if (hint == Vector3.zero || target == null || limb == null || _leftHand == null || _rightHand == null
-                || _hips == null || _neck == null)
+            if (hint == Vector3.zero || target == null || limb == null || other == null || _hips == null || _neck == null)
             {
                 return null;
             }
 
-            Vector3 across = _rightHand.Upper.position - _leftHand.Upper.position;
+            Vector3 across = (limb.Upper.position - other.Upper.position) * (right ? 1f : -1f);
             Vector3 up = Vector3.ProjectOnPlane(_neck.position - _hips.position, across);
             if (across.sqrMagnitude < 1e-8f || up.sqrMagnitude < 1e-8f)
             {

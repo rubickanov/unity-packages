@@ -41,6 +41,13 @@ namespace Rubickanov.Characters
         /// </summary>
         Vector3 ElbowHint => Vector3.zero;
 
+        /// <summary>
+        /// Where the knees of feet on targets point, in the body's frame (x out to the leg's side, y up the spine,
+        /// z ahead), the same on either leg. Zero: where the pose points them, which a foot target raised ahead of a
+        /// standing pose folds backward.
+        /// </summary>
+        Vector3 KneeHint => Vector3.zero;
+
         /// <summary>The rider's hands are free to work while seated, such as throwing snowballs or digging.</summary>
         bool HandsFree { get; }
 
