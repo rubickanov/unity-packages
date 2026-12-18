@@ -90,6 +90,7 @@ namespace Rubickanov.Characters
         private bool _getsUpElsewhere;
         private bool _askedGetUp;
         private bool _shell;
+        private RagdollPoseRead _poseRead;
 
         public BodyState State { get; private set; }
 
@@ -228,6 +229,12 @@ namespace Rubickanov.Characters
                 Rig.IgnoredGroundLayers |= 1 << Config.ShellLayer;
             }
 
+            if (_poseRead == null && !TryGetComponent(out _poseRead))
+            {
+                _poseRead = gameObject.AddComponent<RagdollPoseRead>();
+            }
+
+            _poseRead.Owner = this;
             Everyone.Add(this);
         }
 
@@ -701,12 +708,8 @@ namespace Rubickanov.Characters
             switch (State)
             {
                 case BodyState.Upright:
-                    // What the ragdoll takes over from: the pose as drawn, and how fast it moves.
-                    if (!IsReplica || _ragdoll.Mode == RagdollMode.Shell)
-                    {
-                        _ragdoll.SamplePose(Time.deltaTime);
-                    }
-                    else if (_streamed)
+                    // The pose a fall or a shell goes on from is read later, by RagdollPoseRead.
+                    if (IsReplica && _ragdoll.Mode != RagdollMode.Shell && _streamed)
                     {
                         _ragdoll.Map(1f);
                     }
@@ -761,6 +764,23 @@ namespace Rubickanov.Characters
                 case BodyState.GettingUp:
                     StepGetUp();
                     break;
+            }
+        }
+
+        /// <summary>
+        /// What the ragdoll takes over from, read by <see cref="RagdollPoseRead"/> late in the frame: the upright pose
+        /// as drawn, after the game's own work on the bones (arms on held things, reaches), and how fast it moves.
+        /// </summary>
+        internal void ReadUprightPose()
+        {
+            if (!isActiveAndEnabled || _ragdoll == null || State != BodyState.Upright)
+            {
+                return;
+            }
+
+            if (!IsReplica || _ragdoll.Mode == RagdollMode.Shell)
+            {
+                _ragdoll.SamplePose(Time.deltaTime);
             }
         }
 

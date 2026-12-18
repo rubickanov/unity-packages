@@ -193,7 +193,9 @@ buckles. The clips are held poses; the hands and feet show the clip's pose too, 
 An upright character's capsule is its body; its ragdoll bones are off, so a flying ragdoll passes through it. With
 `RagdollConfig.ShellLayer` set, `CharacterRagdoll.Shell = true` asks for a shell (`RagdollMode.Shell`): the bones on,
 kinematic, interpolation off, every bone collider on the shell layer (its own layer given back after), moved each
-physics step by `MovePosition` / `MoveRotation` onto the animated pose as drawn last frame (after animation and IK),
+physics step by `MovePosition` / `MoveRotation` onto the animated pose as drawn last frame (after animation and IK;
+`RagdollPoseRead`, added by `CharacterRagdoll`, reads it at execution order 30000, after the game's own LateUpdate work
+on the bones such as arms on held things, so a fall and a shell go on from the pose drawn),
 put on the root as it is at the end of the step: the KCC's transient pose, the follow target when suspended (a seat),
 the drawn root on a replica. Moved, not placed, so contacts carry the body's real velocity; a pose jump
 (`Ragdoll.ClearSamples`) or a step over 2 m places it instead. The shell is a want: it starts on an upright body whose
