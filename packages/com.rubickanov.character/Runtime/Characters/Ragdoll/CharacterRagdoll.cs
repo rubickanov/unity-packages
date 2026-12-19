@@ -89,6 +89,7 @@ namespace Rubickanov.Characters
         private bool _replica;
         private bool _getsUpElsewhere;
         private bool _askedGetUp;
+        private bool _heldDown;
         private bool _shell;
         private RagdollPoseRead _poseRead;
 
@@ -610,6 +611,18 @@ namespace Rubickanov.Characters
             _restTime = lying && slow ? _restTime + dt : 0f;
             // A fall reflex still holding the guard or easing finishes before the body gets up.
             bool reacting = _ragdoll.Fall != null && _ragdoll.Fall.HoldsMuscles;
+            // Let go of StayDown (carried and thrown, woken), it lies again as after a fall: the time held down,
+            // lying or not, would otherwise get it up the moment it lands.
+            if (StayDown)
+            {
+                _heldDown = true;
+            }
+            else if (_heldDown)
+            {
+                _heldDown = false;
+                _lyingTime = _restTime = 0f;
+            }
+
             bool rested = _lyingTime >= Config.MinDownTime && _restTime >= Config.RestTime && !reacting;
             bool tooLong = Config.MaxDownTime > 0f && _lyingTime >= Config.MaxDownTime && lying;
             if (StayDown)
@@ -805,6 +818,7 @@ namespace Rubickanov.Characters
             State = BodyState.Down;
             _streamed = false;
             _lyingTime = _restTime = _fallTime = _downTime = _spotAgain = 0f;
+            _heldDown = false;
             _hasSpot = false;
             _searchAgain = 0f;
             _risingByClip = false;
