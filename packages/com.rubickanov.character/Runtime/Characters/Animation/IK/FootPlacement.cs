@@ -12,8 +12,17 @@ namespace Rubickanov.Characters
     /// </summary>
     public sealed class FootPlacement
     {
-        // m: the least knee offset a placed foot's leg bends by, so a near-straight leg still has a side to bend to.
-        private const float PlacedBend = 0.1f;
+        // m: ahead added to the animated knee's bend, so a near-straight leg still has a side to bend to.
+        private const float BendAhead = 0.01f;
+
+        // m: how far off the middle of the leg's line the knee's hint is.
+        private const float HintOut = 0.3f;
+
+        // s: the knee goes over to bending ahead, or back to the animated bend, no faster than this.
+        private const float KneeTime = 0.12f;
+
+        // m: a relative foot this far off the animated one sinks the hips in full for its reach.
+        private const float FullShift = 0.05f;
 
         private sealed class Leg
         {
@@ -25,6 +34,8 @@ namespace Rubickanov.Characters
             public Vector3 AnimatedToes;
             public Quaternion AnimatedFootRotation;
             public Vector3 KneeBend;
+            // Hip to ankle as animated.
+            public Vector3 Line;
             public ScalarSpring Offset;
             public VectorSpring Normal;
             public bool Grounded;
@@ -39,6 +50,8 @@ namespace Rubickanov.Characters
             // The animated foot as captured, before the game's placed foot; how much of that is laid on.
             public Vector3 Captured;
             public float Placed;
+            // How far the knee bends ahead of the body rather than as animated; follows the placed foot.
+            public float Ahead, AheadWanted;
             // Hip to knee to ankle in the bind pose.
             public float Length;
         }
@@ -110,6 +123,7 @@ namespace Rubickanov.Characters
             {
                 leg.Offset.Reset(0f);
                 leg.Normal.Reset(_body.up.ToDouble3());
+                leg.Ahead = 0f;
             }
         }
 
@@ -178,14 +192,21 @@ namespace Rubickanov.Characters
         private void PlaceLeg(Leg leg, RigFoot foot)
         {
             leg.Captured = leg.AnimatedFoot;
-            leg.Placed = Mathf.Clamp01(foot.Weight);
-            if (leg.Placed <= 0f)
+            float weight = Mathf.Clamp01(foot.Weight);
+            leg.Placed = weight;
+            leg.AheadWanted = foot.Relative ? 0f : weight;
+            if (weight <= 0f)
             {
                 return;
             }
 
             // As an animated ankle: the probe sets it on the ground under the point.
-            Vector3 delta = (foot.Point - leg.AnimatedFoot) * leg.Placed;
+            Vector3 delta = (foot.Relative ? foot.Point : foot.Point - leg.AnimatedFoot) * weight;
+            if (foot.Relative)
+            {
+                leg.Placed = Mathf.Clamp01(delta.magnitude / FullShift);
+            }
+
             leg.AnimatedFoot += delta;
             leg.AnimatedToes += delta;
         }
@@ -204,8 +225,10 @@ namespace Rubickanov.Characters
             Vector3 up = _body.up;
             Vector3 root = _body.position;
 
-            float left = Probe(_left, config, root, up, deltaTime);
-            float right = Probe(_right, config, root, up, deltaTime);
+            float left = Probe(_left, config, root, up, grounded, deltaTime) * Stance(_left, config, root, up);
+            float right = Probe(_right, config, root, up, grounded, deltaTime) * Stance(_right, config, root, up);
+            _left.Ahead = Mathf.MoveTowards(_left.Ahead, _left.AheadWanted, deltaTime / KneeTime);
+            _right.Ahead = Mathf.MoveTowards(_right.Ahead, _right.AheadWanted, deltaTime / KneeTime);
             Vector3 moved = Vector3.ProjectOnPlane(root - _lastRoot, up);
             _lastRoot = root;
             if (moved.sqrMagnitude > 1e-8f)
@@ -220,7 +243,13 @@ namespace Rubickanov.Characters
             // A placed foot is pinned: the hips never lag so far that its leg falls short of it.
             if (reach < 0f)
             {
-                pelvis = Mathf.Min(pelvis, reach);
+                if (pelvis > reach)
+                {
+                    pelvis = reach;
+                    // The spring goes on from there at rest, so the hips neither bounce up once the foot is let go nor
+                    // sink past it.
+                    _pelvis.Reset(reach);
+                }
             }
 
             if (weight <= 0f)
@@ -262,7 +291,8 @@ namespace Rubickanov.Characters
             Vector3 line = leg.AnimatedFoot + up * (float)leg.Offset.Value - leg.Upper.position;
             float below = -Vector3.Dot(line, up);
             float across = Vector3.ProjectOnPlane(line, up).magnitude;
-            float length = leg.Length * 0.97f;
+            // No straighter than the animation has it, so a foot placed where it stands sinks nothing.
+            float length = Mathf.Clamp(leg.Line.magnitude, leg.Length * 0.97f, leg.Length * 0.995f);
             float need = across < length ? Mathf.Sqrt(length * length - across * across) : 0f;
             return Mathf.Clamp(need - below, -0.5f * leg.Length, 0f) * leg.Placed;
         }
@@ -297,13 +327,19 @@ namespace Rubickanov.Characters
             Vector3 hip = leg.Upper.position;
             Vector3 knee = leg.Lower.position;
             Vector3 line = leg.AnimatedFoot - hip;
+            leg.Line = line;
             leg.KneeBend = line.sqrMagnitude > 1e-8f
                 ? Vector3.ProjectOnPlane(knee - hip, line.normalized)
                 : leg.Upper.rotation * Vector3.forward;
         }
 
+        // How much of its weight a foot may carry: 1 on the ground, 0 lifted by PlantHeight. A foot swinging over a lower
+        // step does not pull the hips down to it.
+        private static float Stance(Leg leg, CharacterRigConfig config, Vector3 root, Vector3 up) =>
+            1f - Mathf.Clamp01((Vector3.Dot(leg.AnimatedFoot - root, up) - leg.SoleHeight) / config.PlantHeight);
+
         // Height of the ground under the foot relative to the character's base, smoothed.
-        private float Probe(Leg leg, CharacterRigConfig config, Vector3 root, Vector3 up, float deltaTime)
+        private float Probe(Leg leg, CharacterRigConfig config, Vector3 root, Vector3 up, bool grounded, float deltaTime)
         {
             float? ankle = Cast(leg.AnimatedFoot, config, root, up, out leg.AnkleGround, out Vector3 ankleNormal);
             leg.AnkleHit = ankle.HasValue;
@@ -320,6 +356,12 @@ namespace Rubickanov.Characters
             leg.BallHit = ball.HasValue;
             leg.Grounded = SoleContact.Fit(ankle.HasValue, ankle ?? 0f, ball.HasValue, ball ?? 0f, length,
                 config.MaxFootAngle, out double target, out double pitch);
+            if (!grounded)
+            {
+                // Off the ground the legs do not stretch back down to it while the feet let go.
+                target = System.Math.Max(target, 0.0);
+            }
+
             Vector3 normal = up;
             if (leg.Grounded)
             {
@@ -456,30 +498,24 @@ namespace Rubickanov.Characters
             float weight)
         {
             Vector3 target = leg.AnimatedFoot + up * (float)leg.Offset.Value;
-            Vector3 hint = leg.Lower.position + leg.KneeBend;
-            if (leg.Placed > 0f)
+            // The animated bend is carried with the leg's line from the animated foot to this one: left as it was, it can
+            // fall onto the new line (a foot raised ahead of sunk hips) and the knee flips over. A foot the game put
+            // elsewhere bends ahead of the body instead.
+            Vector3 line = target - leg.Upper.position;
+            Vector3 across = line.sqrMagnitude > 1e-8f ? line.normalized : -up;
+            Vector3 bend = Quaternion.FromToRotation(leg.Line, line) * (leg.KneeBend + forward * BendAhead);
+            bend = Vector3.ProjectOnPlane(bend, across).normalized;
+            if (leg.Ahead > 0f)
             {
-                // A foot the game moved off the animation: the animated knee belongs to another line and can sit
-                // behind this one once the foot steps across, behind or apart; the knee bends ahead of the body,
-                // from the middle of the new line, handing back to the animated bend only from ahead.
-                Vector3 line = target - leg.Upper.position;
-                Vector3 across = line.sqrMagnitude > 1e-8f ? line.normalized : up;
                 Vector3 ahead = Vector3.ProjectOnPlane(forward, across).normalized;
-                float size = Mathf.Max(leg.KneeBend.magnitude, PlacedBend);
-                Vector3 bend = Vector3.Lerp(Vector3.ProjectOnPlane(leg.KneeBend, across), ahead * size, leg.Placed);
-                if (Vector3.Dot(bend, ahead) < 0.5f * size)
-                {
-                    bend = Vector3.ProjectOnPlane(bend, ahead) + ahead * (0.5f * size);
-                }
-
-                hint = leg.Upper.position + 0.5f * line + bend;
+                bend = Vector3.Slerp(bend, ahead, Mathf.SmoothStep(0f, 1f, leg.Ahead));
             }
 
+            Vector3 hint = leg.Upper.position + 0.5f * line + bend * HintOut;
             KinematicsInterop.Solve(leg.Upper, leg.Lower, leg.Foot, target, hint, weight);
 
             // A planted foot lies on the surface; one in the air keeps its animated angle.
-            float height = Vector3.Dot(leg.AnimatedFoot - root, up) - leg.SoleHeight;
-            float planted = 1f - Mathf.Clamp01(height / config.PlantHeight);
+            float planted = Stance(leg, config, root, up);
             Vector3 normal = leg.Normal.Value.ToVector3();
             normal = normal.sqrMagnitude > 1e-6f ? normal.normalized : up;
             normal = Vector3.RotateTowards(up, normal, config.MaxFootAngle * Mathf.Deg2Rad, 0f);

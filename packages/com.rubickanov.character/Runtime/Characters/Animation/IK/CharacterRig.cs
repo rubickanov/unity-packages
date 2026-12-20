@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rubickanov.Log;
 using UnityEngine;
 
@@ -33,6 +34,11 @@ namespace Rubickanov.Characters
         private MountLimbs _limbs;
         // The seat the limbs reach for; changing it starts the reach over, leaving it resets what it held back.
         private ICharacterMount _mount;
+        // The limbs as the last seat held them, handed back to the pose over MountReachTime: 1 just let go, 0 done.
+        private Transform[] _held;
+        private Quaternion[] _heldTurns;
+        private float _letGo;
+        private CharacterMotor _seated;
         private float _lastTurnOffset;
         private float _lastStride;
         private IFootGround _footGround;
@@ -162,10 +168,13 @@ namespace Rubickanov.Characters
             _look = new HeadLook(_animator, _model, Config.LookBones);
             _lean = new TurnLean(_animator, _model, Config.LeanBones);
             _limbs = new MountLimbs(_animator);
+            BindHeld();
             _swim = new SwimPose(_animator, _model);
             _head = _animator.GetBoneTransform(HumanBodyBones.Head);
 
             ResetParts(Animator.Source?.Motion ?? default);
+            _seated = Animator.Character;
+            _seated.MountChanged += OnMountChanged;
         }
 
         // Everything starts from the pose shown now, as on enabling.
@@ -178,6 +187,7 @@ namespace Rubickanov.Characters
             _limbs.Reset();
             _swim.Reset();
             _mount = Animator.Character.Mount;
+            _letGo = 0f;
             _lastTurnOffset = Animator.TurnOffset;
             _lastStride = Animator.StrideTurn;
             _culled = false;
@@ -197,12 +207,87 @@ namespace Rubickanov.Characters
             UpdateRig(Animator.LodRate > 0f && Animator.StepTime > 0f ? Animator.StepTime : Time.deltaTime);
         }
 
+        private void BindHeld()
+        {
+            var bones = new List<Transform>();
+            for (HumanBodyBones bone = HumanBodyBones.LeftUpperLeg; bone < HumanBodyBones.LastBone; bone++)
+            {
+                bool limb = bone is >= HumanBodyBones.LeftUpperLeg and <= HumanBodyBones.RightFoot
+                    or >= HumanBodyBones.LeftUpperArm and <= HumanBodyBones.RightHand
+                    or >= HumanBodyBones.LeftThumbProximal and <= HumanBodyBones.RightLittleDistal;
+                Transform at = limb ? _animator.GetBoneTransform(bone) : null;
+                if (at != null)
+                {
+                    bones.Add(at);
+                }
+            }
+
+            _held = bones.ToArray();
+            _heldTurns = new Quaternion[_held.Length];
+            _letGo = 0f;
+        }
+
+        // A seat's holds let go in one frame would throw the hands half a metre: the limbs leave them as they reached
+        // for them. A body going down or getting up is not eased, its ragdoll or clip has it.
+        private void LetGo(float deltaTime)
+        {
+            if (_letGo > 0f && (Animator.IsDown || Animator.IsGettingUp))
+            {
+                _letGo = 0f;
+            }
+
+            if (_letGo > 0f)
+            {
+                float held = Mathf.SmoothStep(0f, 1f, _letGo) * Weight;
+                for (int i = 0; i < _held.Length; i++)
+                {
+                    _held[i].localRotation = Quaternion.Slerp(_held[i].localRotation, _heldTurns[i], held);
+                }
+
+                _letGo = Mathf.MoveTowards(_letGo, 0f, deltaTime / Mathf.Max(1e-3f, Config.MountReachTime));
+            }
+        }
+
+        // Told before the seat's pose is off the bones: they are still as last drawn.
+        private void OnMountChanged()
+        {
+            if (_mount == null || _culled || !Config.MountReach || Config.MountReachTime <= 0f)
+            {
+                return;
+            }
+
+            for (int i = 0; i < _held.Length; i++)
+            {
+                _heldTurns[i] = _held[i].localRotation;
+            }
+
+            _letGo = 1f;
+        }
+
+        private void OnDisable()
+        {
+            if (_seated != null)
+            {
+                _seated.MountChanged -= OnMountChanged;
+                _seated = null;
+            }
+        }
+
         private void UpdateRig(float deltaTime)
+        {
+            if (Pose(deltaTime))
+            {
+                LetGo(deltaTime);
+            }
+        }
+
+        // False when the bones were left as they are.
+        private bool Pose(float deltaTime)
         {
             ICharacterMotionSource source = Animator.Source;
             if (source == null || !_animator.isActiveAndEnabled)
             {
-                return;
+                return false;
             }
 
             CharacterMotion motion = source.Motion;
@@ -216,7 +301,7 @@ namespace Rubickanov.Characters
                     _feet.StepBlind(Config, motion.IsGrounded, deltaTime);
                 }
 
-                return;
+                return false;
             }
 
             if (_culled)
@@ -308,7 +393,7 @@ namespace Rubickanov.Characters
                     _limbs.Apply(Config, mount, Weight, deltaTime);
                 }
 
-                return;
+                return true;
             }
 
             if (swaying && _head != null && sway.HeadLean.sqrMagnitude > 0f)
@@ -326,6 +411,8 @@ namespace Rubickanov.Characters
             {
                 _contacts.Apply(Config, Animator.IsGettingUp, Weight, deltaTime);
             }
+
+            return true;
         }
 
         // The look in the model's space; the model may be turned from the body.

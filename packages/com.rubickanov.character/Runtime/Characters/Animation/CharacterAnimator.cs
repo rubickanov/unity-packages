@@ -303,6 +303,8 @@ namespace Rubickanov.Characters
             return blended;
         }
 
+        private static readonly System.Func<float, float> Smooth = t => t * t * (3f - 2f * t);
+
         private void FadeHold(AnimancerLayer layer, ref bool holding, bool hold)
         {
             if (layer == null || holding == hold)
@@ -312,6 +314,8 @@ namespace Rubickanov.Characters
 
             holding = hold;
             layer.StartFade(hold ? 1f : 0f, Animations.HoldFade);
+            // The hand speeds up and slows down on its way: at an even rate it starts and stops with a jerk.
+            layer.FadeGroup?.SetEasing(Smooth);
         }
 
         // Mecanim leaves a clavicle to the base layer unless both arms are masked over: a held arm's goes where the
