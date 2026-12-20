@@ -261,14 +261,27 @@ namespace Rubickanov.Settings
             get
             {
                 if (_options.Count == 0) return -1;
-                T value = Shown;
-                for (int i = 0; i < _options.Count; i++)
+                int index = Find(Shown);
+                if (index < 0 && _liveOptions != null)
                 {
-                    if (EqualityComparer<T>.Default.Equals(_options[i], value)) return i;
+                    // The value moved off the options since they were read (a window dragged to a size of its own).
+                    _options = _liveOptions() ?? Array.Empty<T>();
+                    if (_options.Count == 0) return -1;
+                    index = Find(Shown);
                 }
 
-                return 0;
+                return Math.Max(0, index);
             }
+        }
+
+        private int Find(T value)
+        {
+            for (int i = 0; i < _options.Count; i++)
+            {
+                if (EqualityComparer<T>.Default.Equals(_options[i], value)) return i;
+            }
+
+            return -1;
         }
 
         public override string OptionText(int option, ISettingsText text) => _show(_options[option], text);

@@ -119,6 +119,8 @@ var volumes = new MixerVolumes(store, audio, ("sound.master", "MasterVolume"), (
 volumes.Start();
 ```
 
+`display.monitor` (a monitor's name, empty for where the game opens) moves the window first, then its mode and size go on there; its row shows with more than one monitor. Some window managers (tiling ones on Linux) refuse the move. `fullscreen` is a borderless window over the whole screen; there is no exclusive mode.
+
 Each adds its rows: `display.AddRows(rows, modes)`, `look.AddRows(rows, () => device.IsPad)`, `volumes.AddRows(rows)`.
 
 ### Laying out the screen
@@ -184,7 +186,7 @@ Classes: `settings` (`settings--asking` while a question is up), `settings__sect
 
 ### Keep or revert
 
-A `KeepOrRevert()` choice (window, resolution) only picks: the row shows the pick (`IsHeld`, class `settings__row--held`) and the screen stays as it is. The section's `ApplyRow` (`settings.apply`, off while nothing is held) puts every held pick on at once and asks `settings.keep.question`; it goes back after `SettingsMenu.KeepSeconds` (10) unanswered, on "revert", on Back and when the menu is disposed. Picks never applied are dropped when the section opens again or the rows are rebuilt. A section reset puts values on at once and asks too. A keep-or-revert row of a game's own kind (not a choice) still asks on each change, and so does a choice marked `KeepOrRevert(hold: false)`: the pick goes on at once and the same question asks to keep it. `DisplaySettings.AddRows` adds the APPLY row under its two; `AddRows(rows, modes, apply: false)` adds none and its two go on at once.
+A `KeepOrRevert()` choice (window, monitor, resolution) only picks: the row shows the pick (`IsHeld`, class `settings__row--held`) and the screen stays as it is. The section's `ApplyRow` (`settings.apply`, off while nothing is held) puts every held pick on at once and asks `settings.keep.question`; it goes back after `SettingsMenu.KeepSeconds` (10) unanswered, on "revert", on Back and when the menu is disposed. Picks never applied are dropped when the section opens again or the rows are rebuilt. A section reset puts values on at once and asks too. A keep-or-revert row of a game's own kind (not a choice) still asks on each change, and so does a choice marked `KeepOrRevert(hold: false)`: the pick goes on at once and the same question asks to keep it. `DisplaySettings.AddRows` adds the APPLY row under its three; `AddRows(rows, modes, apply: false)` adds none and they go on at once.
 
 ### Words
 

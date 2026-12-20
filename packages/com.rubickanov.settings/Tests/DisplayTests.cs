@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
+using Rubickanov.Save;
 using UnityEngine;
 
 namespace Rubickanov.Settings.Tests
@@ -45,6 +47,79 @@ namespace Rubickanov.Settings.Tests
             });
 
             Assert.That(sizes, Is.EqualTo(new[] { new ScreenSize(1280, 720), new ScreenSize(1920, 1080) }));
+        }
+
+        [Test]
+        public void Distinct_MonitorNames_TellTwinsAndNamelessApart()
+        {
+            Assert.That(ScreenModes.Distinct(new[] { "LG", "", "LG", "LG" }), Is.EqualTo(new[] { "LG", "2", "LG (2)", "LG (3)" }));
+        }
+
+        [Test]
+        public void AddRows_DraggedWindow_ShowsTheSizeItHas()
+        {
+            var modes = new FakeModes { Current = new ScreenSize(1280, 720) };
+            SettingsMenu menu = Menu(modes, out _);
+            var size = (ChoiceRow<ScreenSize>)menu.Rows.First(row => row.Id == "display.size");
+            modes.Current = new ScreenSize(1111, 777);
+
+            int index = size.Index;
+            Assert.That(size.Options[index], Is.EqualTo(new ScreenSize(1111, 777)));
+        }
+
+        [Test]
+        public void AddRows_Monitor_ShowsWithTwoAndRevertsToTheOneItWasOn()
+        {
+            var modes = new FakeModes { Current = new ScreenSize(1280, 720) };
+            Assert.That(Menu(modes, out _).Rows.Any(row => row.Id == "display.monitor"), Is.False, "one monitor, no row");
+
+            modes.Monitors = new[] { "A", "B" };
+            SettingsMenu menu = Menu(modes, out DisplaySettings display);
+            var monitor = (ChoiceRow<string>)menu.Rows.First(row => row.Id == "display.monitor");
+            Assert.That(monitor.Options[monitor.Index], Is.EqualTo("A"));
+
+            while (menu.Focused != monitor) menu.Step(SettingsStep.Down);
+            menu.Step(SettingsStep.Right);
+            Assert.That(display.Monitor.Value, Is.Empty, "a pick waits for APPLY");
+            while (menu.Focused is not ApplyRow) menu.Step(SettingsStep.Down);
+            menu.Submit();
+            Assert.That(display.Monitor.Value, Is.EqualTo("B"));
+            menu.Answer(false);
+            Assert.That(display.Monitor.Value, Is.EqualTo("A"), "the window goes back, not just the setting");
+        }
+
+        private static SettingsMenu Menu(IDisplayModes modes, out DisplaySettings display)
+        {
+            var store = new SettingsStore(new MemorySaveStore(), new SaveKey(SaveArea.AtRoot("Settings", "settings"), "settings.json"),
+                new SettingsFileOptions { SaveOnQuit = false });
+            var settings = new DisplaySettings(store);
+            display = settings;
+            return new SettingsMenu(new SettingsLayout().Section("display", s => settings.AddRows(s, modes)),
+                new Keys(), () => 0f);
+        }
+
+        private sealed class Keys : ISettingsText
+        {
+            public string Get(string key) => key;
+
+            public bool TryGet(string key, out string text)
+            {
+                text = key;
+                return true;
+            }
+        }
+
+        private sealed class FakeModes : IDisplayModes
+        {
+            public IReadOnlyList<ScreenSize> Sizes { get; } = new[] { new ScreenSize(1280, 720), new ScreenSize(1920, 1080) };
+
+            public ScreenSize Current { get; set; }
+
+            public ScreenSize Desktop => new(1920, 1080);
+
+            public IReadOnlyList<string> Monitors { get; set; } = new[] { "A" };
+
+            public string Monitor => "A";
         }
 
         [Test]

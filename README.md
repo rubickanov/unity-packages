@@ -91,7 +91,7 @@ git commit && git push                    # 3. here
 | `log` | 1.3.0 | Named log channels |
 | `report` | 1.0.0 | Bug reports over the Sentry Unity SDK: errors once a session, log tail, feedback with screenshot, frame-rate metrics, no personal data (the game provides Sentry; not in `unity-project-pckgs`) |
 | `save` | 1.3.0 | Player data store; versioned documents with migrations; world slots committed by generation |
-| `settings` | 1.2.0 | Player settings the game declares: display, volume, look, keys, and a menu model for a settings screen |
+| `settings` | 1.5.0 | Player settings the game declares: display, volume, look, keys, and a menu model for a settings screen |
 | `ui` | 4.1.0 | UI Toolkit framework |
 
 ## Running package tests from a consumer project

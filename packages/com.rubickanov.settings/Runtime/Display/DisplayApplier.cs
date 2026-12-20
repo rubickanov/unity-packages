@@ -17,6 +17,8 @@ namespace Rubickanov.Settings
         private readonly IDisplayModes _modes;
         private readonly Action<string>? _log;
         private readonly CompositeDisposable _subscriptions = new();
+        private bool _moving;
+        private bool _disposed;
 
         /// <param name="log">Each apply, what was asked and, a frame later, what the screen became.</param>
         public DisplayApplier(DisplaySettings settings, IDisplayModes modes, Action<string>? log = null)
@@ -29,13 +31,18 @@ namespace Rubickanov.Settings
         /// <summary>Applies now and on each change.</summary>
         public void Start()
         {
+            _subscriptions.Add(_settings.Monitor.Live.Subscribe(_ => MoveAsync().Forget()));
             _subscriptions.Add(_settings.Window.Live.Subscribe(_ => ApplyScreen()));
             _subscriptions.Add(_settings.Size.Live.Subscribe(_ => ApplyScreen()));
             _subscriptions.Add(_settings.VSync.Live.Subscribe(_ => ApplyFrames()));
             _subscriptions.Add(_settings.FrameCap.Live.Subscribe(_ => ApplyFrames()));
         }
 
-        public void Dispose() => _subscriptions.Dispose();
+        public void Dispose()
+        {
+            _disposed = true;
+            _subscriptions.Dispose();
+        }
 
         /// <summary>The frame cap for a vsync and a cap setting: none while vsync paces the frames or with no cap.</summary>
         public static int TargetFrameRate(bool vsync, int cap) => vsync || cap <= 0 ? -1 : cap;
@@ -78,9 +85,47 @@ namespace Rubickanov.Settings
             return best.IsNative ? new ScreenSize(desktop.Width * 4 / 5, desktop.Height * 4 / 5) : best;
         }
 
+        // The window goes to the saved monitor first and takes its mode and size there: the desktop is that monitor's,
+        // and a full screen window moved on Windows comes out at the native size. A window manager may refuse the move.
+        private async UniTaskVoid MoveAsync()
+        {
+            if (Application.isEditor || _moving) return;
+            string tried = "";
+            while (!_disposed && _settings.Monitor.Value != tried)
+            {
+                tried = _settings.Monitor.Value;
+                if (tried == _modes.Monitor || !ScreenModes.TryFind(tried, out DisplayInfo display)) continue;
+                _moving = true;
+                try
+                {
+                    await Screen.MoveMainWindowTo(in display, Corner(display));
+                    await UniTask.DelayFrame(2);
+                }
+                catch (Exception e)
+                {
+                    _log?.Invoke($"Display: could not move to {tried}: {e.Message}");
+                }
+                finally
+                {
+                    _moving = false;
+                }
+
+                _log?.Invoke($"Display: asked for monitor {tried}, on {_modes.Monitor}.");
+                if (!_disposed) ApplyScreen();
+            }
+        }
+
+        // A window in the middle of the monitor's work area, a full screen one in its corner.
+        private static Vector2Int Corner(DisplayInfo display)
+        {
+            if (Screen.fullScreenMode != FullScreenMode.Windowed) return Vector2Int.zero;
+            RectInt area = display.workArea;
+            return new Vector2Int(Math.Max(0, (area.width - Screen.width) / 2), Math.Max(0, (area.height - Screen.height) / 2));
+        }
+
         private void ApplyScreen()
         {
-            if (Application.isEditor) return;
+            if (Application.isEditor || _moving) return;
 
             FullScreenMode mode = Mode(_settings.Window.Value);
             ScreenSize size = Resolve(_settings.Size.Value, mode, _modes.Desktop, _modes.Current,

@@ -524,6 +524,10 @@ namespace Rubickanov.Settings.Tests
 
         private sealed class Modes : IDisplayModes
         {
+            public IReadOnlyList<string> Monitors { get; } = new[] { "A" };
+
+            public string Monitor => "A";
+
             public IReadOnlyList<ScreenSize> Sizes { get; } = new[] { new ScreenSize(1280, 720), new ScreenSize(1920, 1080) };
 
             public ScreenSize Current => new(1920, 1080);
