@@ -214,6 +214,15 @@ namespace Rubickanov.Audio
             Selfed.RemoveWhere(s => s == null);
         }
 
+        /// <summary>The spatializer's parameters again on every source it has: an audio reset puts back its defaults.</summary>
+        internal static void Reconfigure()
+        {
+            foreach (AudioSource s in Shaped.Keys)
+                if (s != null && s.spatialize) Binaural.Configure(s);
+            foreach (AudioSource s in Loose)
+                if (s != null && s.spatialize) Binaural.Configure(s);
+        }
+
         /// <summary>
         /// A kind-less 3D source (its own rolloff, as an engine) placed by HRTF while <see cref="Binaural"/> is up and
         /// on, panned by Unity otherwise; nothing else of it changes.
@@ -355,6 +364,18 @@ namespace Rubickanov.Audio
 
         /// <summary>0 open … 1 fully occluded, smoothed.</summary>
         public float OcclusionOf(SpatialHandle handle) => TryGet(handle, out int slot) ? _entries[slot].Occ : 0f;
+
+        /// <summary>
+        /// False when a sound of this kind at this point is silent where the ears are: past the kind's
+        /// <see cref="SoundKind.Max"/>. An <see cref="DistanceLaw.External"/> kind has no end, and without ears
+        /// everything reaches.
+        /// </summary>
+        public bool Reaches(SoundKind kind, Vector3 at)
+        {
+            if (kind == null || kind.Law == DistanceLaw.External) return true;
+            Transform? ears = ResolveListener();
+            return ears == null || (at - ears.position).sqrMagnitude < kind.Max * kind.Max;
+        }
 
         public bool Contains(SpatialHandle handle) => TryGet(handle, out _);
 

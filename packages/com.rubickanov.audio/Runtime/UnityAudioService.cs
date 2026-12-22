@@ -17,7 +17,8 @@ namespace Rubickanov.Audio
     /// no volume until asked; saving and restoring volumes is the caller's job. The pool never grows past
     /// <see cref="AudioServiceConfig.MaxSfxSources"/>: a full pool first takes the quietest one-shot fading out, then
     /// evicts the lowest priority one, oldest first; <see cref="SoundConfig.MaxInstances"/> and
-    /// <see cref="SoundConfig.MinInterval"/> drop repeats of one sound before they reach the pool. A loop slot plays
+    /// <see cref="SoundConfig.MinInterval"/> drop repeats of one sound before they reach the pool. A sound past its
+    /// kind's reach (<see cref="SoundSpace.Reaches"/>) gives its copy or source to one that is heard. A loop slot plays
     /// in 2D, at a point or following a transform; a destroyed transform fades its loop out. A <see cref="SoundCue"/>
     /// plays through the same pool and loop machinery: its variant is picked here, its limits count over all its
     /// variants, and the pool ranks it by <see cref="SoundCue.Priority"/> on the <see cref="SoundPriority"/> scale.
@@ -126,6 +127,21 @@ namespace Rubickanov.Audio
 
             if (_space != null) TickSpaceAsync(_space, _cts.Token).Forget();
             if (_limiterSettings.Enabled && Application.isPlaying) KeepLimiterAsync(_cts.Token).Forget();
+            AudioSettings.OnAudioConfigurationChanged += OnOutputChanged;
+        }
+
+        // A new output device, or AudioSettings.Reset, stops every source. One-shots go back to the pool on their own;
+        // the loops and the music play on from their start, since their owners hold a handle and start them only once.
+        private void OnOutputChanged(bool deviceChanged)
+        {
+            foreach (var (slot, source) in _loopSources)
+                if (!_stoppingLoops.Contains(slot)) PlayAgain(source);
+            if (_currentMusic >= 0) PlayAgain(_musicSources[_currentMusic]);
+        }
+
+        private static void PlayAgain(AudioSource source)
+        {
+            if (source != null && source.resource != null && !source.isPlaying) source.Play();
         }
 
         /// <summary>The limiter on the active listener's output; null while nothing listens or it is off.</summary>
@@ -280,27 +296,31 @@ namespace Rubickanov.Audio
         }
 
         // Null when the sound may not play: invalid, over its repeat limit, or below every sound in a full pool.
-        private AudioSource? RentSource(in SoundConfig sound, Transform? follow)
+        private AudioSource? RentSource(in SoundConfig sound, Transform? follow, Vector3? at)
         {
             if (!sound.IsValid || !PassesRepeatLimit(in sound)) return null;
 
             // The old API on the cue scale: one order for both.
             int rank = SoundPriority.Default + sound.Priority;
-            var source = TakeSource(rank);
+            var kind = at.HasValue ? sound.Kind : null;
+            var source = TakeSource(rank, Reaches(kind, at));
             if (source == null) return null;
 
-            Admit(source, new Voice(rank, sound.Resource, null, follow));
+            Admit(source, new Voice(rank, sound.Resource, null, follow, kind));
             _instanceCounts[sound.Resource] = InstanceCount(sound.Resource) + 1;
             _lastStarts[sound.Resource] = _now();
             return source;
         }
 
         // Null when the cue may not play: none, no variants, over its limits, or below every sound in a full pool.
-        private AudioSource? RentCue(SoundCue? cue, int variant, Transform? follow, out AudioResource resource)
+        private AudioSource? RentCue(SoundCue? cue, int variant, Transform? follow, Vector3? at, out AudioResource resource)
         {
             resource = null!;
             if (cue == null || cue.Variants == null || cue.Variants.Length == 0) return null;
 
+            var kind = at.HasValue ? cue.Kind : null;
+            bool reaches = Reaches(kind, at);
+            if (reaches) MakeRoom(cue);
             _cues.TryGetValue(cue, out var state);
             AudioSource? source = null;
             if (PassesCueLimits(cue, in state))
@@ -311,24 +331,48 @@ namespace Rubickanov.Audio
                     _cues[cue] = state;
                     return null;
                 }
-                source = TakeSource(cue.Priority);
+                source = TakeSource(cue.Priority, reaches);
             }
 
             if (source == null) state.Dropped++;
             else
             {
-                Admit(source, new Voice(cue.Priority, resource, cue, follow));
+                Admit(source, new Voice(cue.Priority, resource, cue, follow, kind));
                 CountStart(ref state);
             }
             _cues[cue] = state;
             return source;
         }
 
-        private bool PassesCueLimits(SoundCue cue, in CueState state)
+        private bool PassesCueLimits(SoundCue cue, in CueState state) => !AtMaxInstances(cue, in state) && PassesInterval(cue, in state);
+
+        private static bool AtMaxInstances(SoundCue cue, in CueState state) =>
+            cue.MaxInstances > 0 && state.Playing >= cue.MaxInstances;
+
+        private bool PassesInterval(SoundCue cue, in CueState state) =>
+            cue.MinInterval <= 0f || !state.Started || _now() - state.LastStart >= cue.MinInterval;
+
+        // A cue at its MaxInstances stops the oldest one-shot of it nobody hears, for a copy about to be heard.
+        private void MakeRoom(SoundCue cue)
         {
-            if (cue.MaxInstances > 0 && state.Playing >= cue.MaxInstances) return false;
-            if (cue.MinInterval > 0f && state.Started && _now() - state.LastStart < cue.MinInterval) return false;
-            return true;
+            if (_space == null || !_cues.TryGetValue(cue, out var state)) return;
+            if (!AtMaxInstances(cue, in state) || !PassesInterval(cue, in state)) return;
+            for (var node = _activeSources.First; node != null; node = node.Next)
+            {
+                if (_voices[node.Value].Cue != cue || Reaches(node.Value)) continue;
+                ReturnSource(node.Value);
+                return;
+            }
+        }
+
+        // False only for a sound whose kind is silent at that distance; a flat or kind-less one always reaches.
+        private bool Reaches(SoundKind? kind, Vector3? at) =>
+            _space == null || kind == null || !at.HasValue || _space.Reaches(kind, at.Value);
+
+        private bool Reaches(AudioSource source)
+        {
+            var kind = _voices[source].Kind;
+            return kind == null || Reaches(kind, source.transform.position);
         }
 
         private void CountStart(ref CueState state)
@@ -346,8 +390,10 @@ namespace Rubickanov.Audio
             _cues[cue] = state;
         }
 
-        // A free source for a sound of this rank; null when every playing sound outranks it.
-        private AudioSource? TakeSource(int rank)
+        // A free source for a sound of this rank; null when every playing sound outranks it. A full pool gives up the
+        // sounds out of reach first: to one that reaches the ears whatever their rank, and one that does not reach
+        // them cuts no sound that does.
+        private AudioSource? TakeSource(int rank, bool reaches)
         {
             AudioSource source;
 
@@ -363,8 +409,11 @@ namespace Rubickanov.Audio
             else if (_activeSources.Count > 0)
             {
                 // AudioSource.priority only decides which voices Unity mutes; who leaves the pool is decided here.
-                var victim = LowestPriorityVoice();
-                if (_voices[victim].Priority > rank) return null;
+                var victim = LowestPriorityVoice(outOfReach: true);
+                bool unheard = victim != null;
+                if (victim == null && reaches) victim = LowestPriorityVoice(outOfReach: false);
+                if (victim == null) return null;
+                if (_voices[victim].Priority > rank && !(unheard && reaches)) return null;
 
                 source = victim;
                 Unlink(source);
@@ -412,20 +461,20 @@ namespace Rubickanov.Audio
         private int InstanceCount(AudioResource resource) =>
             _instanceCounts.TryGetValue(resource, out var count) ? count : 0;
 
-        // The active list runs oldest to newest, so the first lowest found is the oldest of them.
-        private AudioSource LowestPriorityVoice()
+        // The active list runs oldest to newest, so the first lowest found is the oldest of them. outOfReach: only among
+        // the sounds nobody hears; null when there are none.
+        private AudioSource? LowestPriorityVoice(bool outOfReach)
         {
-            var node = _activeSources.First!;
-            var lowest = node.Value;
-            int lowestPriority = _voices[lowest].Priority;
-            for (node = node.Next; node != null; node = node.Next)
+            if (outOfReach && _space == null) return null;
+            AudioSource? lowest = null;
+            int lowestPriority = 0;
+            for (var node = _activeSources.First; node != null; node = node.Next)
             {
                 int priority = _voices[node.Value].Priority;
-                if (priority < lowestPriority)
-                {
-                    lowest = node.Value;
-                    lowestPriority = priority;
-                }
+                if (lowest != null && priority >= lowestPriority) continue;
+                if (outOfReach && Reaches(node.Value)) continue;
+                lowest = node.Value;
+                lowestPriority = priority;
             }
             return lowest;
         }
@@ -604,7 +653,7 @@ namespace Rubickanov.Audio
 
         public SoundHandle PlaySFX(in SoundConfig sound, float volumeScale = 1f, float fadeIn = 0f)
         {
-            var source = RentSource(in sound, follow: null);
+            var source = RentSource(in sound, follow: null, at: null);
             if (source == null) return SoundHandle.Invalid;
 
             source.spatialBlend = 0f;
@@ -616,7 +665,7 @@ namespace Rubickanov.Audio
 
         public SoundHandle PlaySFXAtPoint(in SoundConfig sound, Vector3 position, float volumeScale = 1f, float fadeIn = 0f)
         {
-            var source = RentSource(in sound, follow: null);
+            var source = RentSource(in sound, follow: null, at: position);
             if (source == null) return SoundHandle.Invalid;
 
             source.transform.position = position;
@@ -630,7 +679,7 @@ namespace Rubickanov.Audio
         public SoundHandle PlaySFXAttached(in SoundConfig sound, Transform follow, float volumeScale = 1f, float fadeIn = 0f)
         {
             if (follow == null) return SoundHandle.Invalid;
-            var source = RentSource(in sound, follow);
+            var source = RentSource(in sound, follow, at: follow.position);
             if (source == null) return SoundHandle.Invalid;
 
             source.transform.position = follow.position;
@@ -1012,7 +1061,7 @@ namespace Rubickanov.Audio
 
         public SoundHandle Play(SoundCue? cue, float volume = 1f, int variant = -1, float fadeIn = 0f)
         {
-            var source = RentCue(cue, variant, follow: null, out var resource);
+            var source = RentCue(cue, variant, follow: null, at: null, out var resource);
             if (source == null) return SoundHandle.Invalid;
 
             source.spatialBlend = 0f;
@@ -1024,7 +1073,7 @@ namespace Rubickanov.Audio
 
         public SoundHandle PlayAt(SoundCue? cue, Vector3 point, float volume = 1f, int variant = -1, float fadeIn = 0f)
         {
-            var source = RentCue(cue, variant, follow: null, out var resource);
+            var source = RentCue(cue, variant, follow: null, at: point, out var resource);
             if (source == null) return SoundHandle.Invalid;
 
             source.transform.position = point;
@@ -1038,7 +1087,7 @@ namespace Rubickanov.Audio
         public SoundHandle PlayAttached(SoundCue? cue, Transform follow, float volume = 1f, int variant = -1, float fadeIn = 0f)
         {
             if (follow == null) return SoundHandle.Invalid;
-            var source = RentCue(cue, variant, follow, out var resource);
+            var source = RentCue(cue, variant, follow, at: follow.position, out var resource);
             if (source == null) return SoundHandle.Invalid;
 
             source.transform.position = follow.position;
@@ -1432,6 +1481,7 @@ namespace Rubickanov.Audio
 
         public void Dispose()
         {
+            AudioSettings.OnAudioConfigurationChanged -= OnOutputChanged;
             _crossfadeCts?.Cancel();
             _crossfadeCts?.Dispose();
 
@@ -1475,9 +1525,12 @@ namespace Rubickanov.Audio
             public readonly AudioResource Resource;
             public readonly SoundCue? Cue;
             public readonly Transform? Follow;
+            // Null for a sound played flat.
+            public readonly SoundKind? Kind;
 
-            public Voice(int priority, AudioResource resource, SoundCue? cue, Transform? follow)
+            public Voice(int priority, AudioResource resource, SoundCue? cue, Transform? follow, SoundKind? kind)
             {
+                Kind = kind;
                 Priority = priority;
                 Resource = resource;
                 Cue = cue;

@@ -28,6 +28,9 @@ namespace Rubickanov.Audio
         private static IntPtr _context;
         private static IntPtr _hrtf;
         private static bool _loaded;
+        // The output an HRTF was last asked for.
+        private static int _rate;
+        private static int _frame;
         private static bool _on = true;
         private static int _scopes;
 
@@ -114,10 +117,7 @@ namespace Rubickanov.Audio
                     if (Native.iplContextCreate(ref settings, out _context) != Native.Status.Success)
                         return Fail("context");
 
-                    AudioSettings.GetDSPBufferSize(out int frame, out _);
-                    var audio = new Native.AudioSettings { SamplingRate = AudioSettings.outputSampleRate, FrameSize = frame };
-                    var hrtf = new Native.HrtfSettings { Type = Native.HrtfType.Default, Volume = HrtfVolume, NormType = Native.HrtfNorm.None };
-                    if (Native.iplHRTFCreate(_context, ref audio, ref hrtf, out _hrtf) != Native.Status.Success)
+                    if (!MakeHrtf(out _hrtf))
                     {
                         Native.iplContextRelease(ref _context);
                         return Fail("HRTF");
@@ -138,6 +138,46 @@ namespace Rubickanov.Audio
             Error = null;
             SoundSpace.Reshape();
             return true;
+        }
+
+        // The default HRTF at the output's rate and block.
+        private static bool MakeHrtf(out IntPtr made)
+        {
+            AudioSettings.GetDSPBufferSize(out _frame, out _);
+            _rate = AudioSettings.outputSampleRate;
+            var audio = new Native.AudioSettings { SamplingRate = _rate, FrameSize = _frame };
+            var hrtf = new Native.HrtfSettings { Type = Native.HrtfType.Default, Volume = HrtfVolume, NormType = Native.HrtfNorm.None };
+            return Native.iplHRTFCreate(_context, ref audio, ref hrtf, out made) == Native.Status.Success;
+        }
+
+        // A new output device or AudioSettings.Reset: every spatializer is back at its own parameters, a clip made in
+        // code has lost its samples (the anchor's), and another rate or block needs an HRTF of its own. The old HRTF is
+        // left alone, as in Stop: the audio thread may be inside it.
+        private static void OnOutputChanged(bool deviceChanged)
+        {
+            if (_anchor != null) Object.Destroy(_anchor.gameObject);
+            _anchor = null;
+            _nextAnchor = 0f;
+            if (_loaded)
+            {
+                AudioSettings.GetDSPBufferSize(out int frame, out _);
+                int was = _rate;
+                if (was != AudioSettings.outputSampleRate || _frame != frame)
+                {
+                    if (MakeHrtf(out IntPtr made))
+                    {
+                        _hrtf = made;
+                        Native.iplUnitySetHRTF(_hrtf);
+                        Channel.Info($"HRTF made again: {was} -> {_rate} Hz");
+                    }
+                    else
+                    {
+                        Channel.Warn($"HRTF not made for {_rate} Hz, the one for {was} Hz stays");
+                    }
+                }
+            }
+
+            SoundSpace.Reconfigure();
         }
 
         /// <summary>
@@ -209,6 +249,9 @@ namespace Rubickanov.Audio
             _scopes = 0;
             _on = true;
             Ready = false;
+            // Before any service is made, so its loops start again on an HRTF that fits the output.
+            AudioSettings.OnAudioConfigurationChanged -= OnOutputChanged;
+            AudioSettings.OnAudioConfigurationChanged += OnOutputChanged;
         }
 
         // Tests: Ready without the native plugin (a batch editor has no audio).

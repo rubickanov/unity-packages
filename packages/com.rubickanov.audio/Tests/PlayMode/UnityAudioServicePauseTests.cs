@@ -196,13 +196,13 @@ namespace Rubickanov.Audio.Tests
         // Без аудиоустройства источник не двигается, и о паузе он ничего не скажет.
         private IEnumerator RequireLiveOutput()
         {
-            var probe = _listener.AddComponent<AudioSource>();
+            var probe = new GameObject("Probe").AddComponent<AudioSource>();
             probe.clip = _clip;
             probe.volume = 0f;
             probe.Play();
             yield return new WaitForSecondsRealtime(0.1f);
             bool live = probe.timeSamples > 0;
-            Object.Destroy(probe);
+            Object.Destroy(probe.gameObject);
             if (!live) Assert.Ignore("No live audio output: pause behaviour can't be observed.");
         }
 

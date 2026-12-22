@@ -113,7 +113,7 @@ audio.SetPitch(rain, 1.1f);                   // absolute
 audio.Stop(rain, fadeOut: 1f);                // the handle is dead from here on
 ```
 
-The source's volume is `cue.Volume` × a random 0..`VolumeJitter` dB down × the call's `volume`, at most 1, the same for 2D, the space and loop ramps. The pick state, the counters and the limits live in the service per cue: `MaxInstances` counts the copies of all variants together (a loop counts until it is freed), `MinInterval` the starts; a start over a limit or below every sound in a full pool is dropped and counted. `Played(cue)`, `Describe(list)` (played, dropped, playing, last variant per cue) and `LogPlays` (`sound <cue> <who|at (x, y, z)|flat> <n>` on the `Audio` log channel, off by default) tell what sounded. `CueRandom` replaces the random numbers for a seeded run.
+The source's volume is `cue.Volume` × a random 0..`VolumeJitter` dB down × the call's `volume`, at most 1, the same for 2D, the space and loop ramps. The pick state, the counters and the limits live in the service per cue: `MaxInstances` counts the copies of all variants together (a loop counts until it is freed), `MinInterval` the starts; a start over a limit or below every sound in a full pool is dropped and counted. A one-shot past its kind's `Max` from the ears (`SoundSpace.Reaches`) holds nothing back: when a cue is at its `MaxInstances`, or the pool is full, such a silent one gives its place to a sound that reaches the ears, and a sound that does not reach them never cuts one that does. `Played(cue)`, `Describe(list)` (played, dropped, playing, last variant per cue) and `LogPlays` (`sound <cue> <who|at (x, y, z)|flat> <n>` on the `Audio` log channel, off by default) tell what sounded. `CueRandom` replaces the random numbers for a seeded run.
 
 Every cue member of `IAudioService` has a default implementation that does nothing, so an older fake of the service still compiles.
 
@@ -455,6 +455,12 @@ foreach (var (param, volume) in settings.Volumes)
     audio.SetVolume(param, volume);
 ```
 
+### Output Changes
+
+A new output device (a headset in or out, another default output) and `AudioSettings.Reset` stop every source. The service starts its loops and the current music again from their beginning at the volume and pitch they had, so handles and slots stay valid; under `AudioListener.pause` they wait for the pause to end. One-shots cut by it go back to the pool. `Binaural` sets its sources' spatializer up again and makes its HRTF anew when the output's rate or block changed.
+
+What the service does not start again: a source it only adopted (its owner listens to `AudioSettings.OnAudioConfigurationChanged`), and a clip made in code with `AudioClip.Create`, which loses its samples in the change and must be made again.
+
 ## Design Decisions
 
 - **The output limiter on the listener, not in the mixer** — a mixer effect needs a native plugin for lookahead; `OnAudioFilterRead` on the listener is managed, gets the whole mix after every group, and costs one DSP for the game. What it cannot see is the reverb-zone wet, so sends are sized to the headroom instead.
@@ -464,7 +470,7 @@ foreach (var (param, volume) in settings.Volumes)
 - **A lost target fades its loop out** — a destroyed transform is almost always an object that left the scene, so its loop should end with it; a short fade avoids a click, and a slot the caller stopped is left to its own fade.
 - **SFX pool evicts by priority at capacity** — when every source is busy, the lowest priority playing source (oldest among equals) is stopped, its handle invalidated, and it is reused; a sound below every playing one is dropped instead. `AudioSource.priority` is not enough: it only decides which voices Unity mutes, not which one-shot the pool gives up. No allocation spikes at peak concurrency.
 - **A fading one-shot gives way first** — a sound stopped with a fade still holds its source until the fade ends. A full pool cuts the quietest of them before any playing sound, so `MaxSfxSources` stays a hard cap after `StopAllSFX(fadeOut)` and the fade costs no live sound.
-- **Repeat limits drop the newcomer** — over `MaxInstances` or inside `MinInterval` the new start is dropped rather than cutting a copy already playing, so a burst of contacts can't turn into a stutter of restarts.
+- **Repeat limits drop the newcomer** — over `MaxInstances` or inside `MinInterval` the new start is dropped rather than cutting a copy already playing, so a burst of contacts can't turn into a stutter of restarts. The one copy cut is one nobody hears, past its kind's `Max`: otherwise a crowd far off would use up the copies of a step at the player's own feet. Far sounds still start while there is room, so a long one is heard when it comes near.
 - **Volumes by parameter name** — the mixer's layout belongs to the game, so the service takes the exposed parameter name instead of a fixed set of groups.
 - **Routing lives in the sound** — `SoundConfig.Output` names the mixer group, so the caller doesn't pick a group per call.
 - **No ducking API** — a mixer Duck Volume effect ducks by signal level without code and without writing the same parameter as the player's volume setting.
@@ -495,6 +501,7 @@ foreach (var (param, volume) in settings.Volumes)
 - **3.5.4 stays quiet with audio off** — `OutputLimiter` reads the rate from `AudioSettings.GetConfiguration()`, 0 in a project with Unity's audio disabled, where `outputSampleRate` logs an error into every test that enters Play.
 - **3.6.0 hears the own body flat** — a source inside the listener's body column (`SelfRadius`, `SelfBelow`, `SelfAbove`, `SoundMath.InBody`) plays 2D without HRTF, panning, shadow or occlusion, and back in 3D once it leaves it.
 - **3.6.1 sets the overall level at the output** — `OutputLimiterSettings.GainDb`: a gain on the whole mix just before the true-peak limiter, so a game's loudness goes up with its peaks caught by the lookahead (the reverb-zone wet, summed after it, is not raised).
+- **3.6.2 survives a device change and hears near sounds first** — loops, music and the HRTF go on after an output change (see «Output Changes»); copies and pool sources held by sounds out of reach go to those in reach. `SoundSpace.Reaches` is new.
 - **3.5.0 is additive** — `Binaural` is off until a game starts it, and `SoundKind.Binaural` is false by default: nothing changes for a game that does neither.
 - **3.4.0 is additive** — the old API (`SoundConfig`, `PlaySFX*`, string loop slots) behaves as before except the pool rank of a `SoundConfig`, now `Default` + `Priority` (the same order among old sounds).
 - **3.2.0 is additive** — `IAudioService` is unchanged; nothing to migrate. Sounds without a kind and services without a space behave as in 3.1.
@@ -511,5 +518,5 @@ com.rubickanov.audio/
 │   └── Capture/     — ListenerCapture
 ├── Plugins/         — SteamAudio: phonon and audioplugin_phonon for Windows x64 and Linux x64, LICENSE, THIRDPARTY
 ├── Editor/          — MixerKit, SoundCueEditor
-└── Tests/           — EditMode (service, cues, math, space, mix kit, loudness, delay) and PlayMode (pause)
+└── Tests/           — EditMode (service, cues, math, space, mix kit, loudness, delay) and PlayMode (pause, output changes)
 ```
