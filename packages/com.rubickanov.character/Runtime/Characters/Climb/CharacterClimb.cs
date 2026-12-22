@@ -6,9 +6,9 @@ namespace Rubickanov.Characters
     /// <summary>
     /// Climbs a swimmer out of the water onto a <see cref="IClimbable"/> when it jumps facing an edge it can reach: the
     /// body leaves the motor and moves up over the rim and onto the top in the climbable's own space, so a ride that
-    /// bobs or moves carries the climber along. A ride jerked away under the hands, or a knockdown, lets go back into the
-    /// water. Without an edge in reach the jump lunges as usual. On top, a <see cref="ClimbPoint"/> without a taker
-    /// seats the climber on itself; a jump from there goes back into the water.
+    /// bobs or moves carries the climber along. A ride jerked away under the hands or gone, or a knockdown, lets go back
+    /// into the water. Without an edge in reach the jump lunges as usual. On top, a <see cref="ClimbPoint"/> without a
+    /// taker seats the climber on itself; a jump from there goes back into the water.
     /// </summary>
     // After the motor reads its input this frame.
     [DefaultExecutionOrder(10)]
@@ -74,8 +74,13 @@ namespace Rubickanov.Characters
                 Character.SwimJump = null;
             }
 
+            bool held = _climbing || !ReferenceEquals(_seat, null);
             _climbing = false;
             Unseat();
+            if (held)
+            {
+                Drop();
+            }
         }
 
         private void Update()
@@ -143,7 +148,8 @@ namespace Rubickanov.Characters
 
         private void FixedUpdate()
         {
-            if (_seat != null)
+            // A destroyed seat equals null but still holds the body.
+            if (!ReferenceEquals(_seat, null))
             {
                 Ride();
                 return;
@@ -160,6 +166,7 @@ namespace Rubickanov.Characters
                 || (Ragdoll != null && Ragdoll.State != BodyState.Upright))
             {
                 _climbing = false;
+                Drop();
                 return;
             }
 
@@ -201,9 +208,10 @@ namespace Rubickanov.Characters
         // Held on the seat as it moves; a knockdown throws the rider off, and the ragdoll has the body from there.
         private void Ride()
         {
-            if (!_seat.isActiveAndEnabled || (Ragdoll != null && Ragdoll.State != BodyState.Upright))
+            if (_seat == null || !_seat.isActiveAndEnabled || (Ragdoll != null && Ragdoll.State != BodyState.Upright))
             {
                 Unseat();
+                Drop();
                 return;
             }
 
@@ -213,7 +221,7 @@ namespace Rubickanov.Characters
 
         private void Unseat()
         {
-            if (_seat == null)
+            if (ReferenceEquals(_seat, null))
             {
                 return;
             }
@@ -225,6 +233,16 @@ namespace Rubickanov.Characters
             }
 
             _seat = null;
+        }
+
+        // What held the body is gone: the motor has it again, unless a knockdown or another mount took it over.
+        private void Drop()
+        {
+            if (Character != null && Character.IsSuspended && Character.Mount == null
+                && (Ragdoll == null || Ragdoll.State == BodyState.Upright))
+            {
+                Character.Resume();
+            }
         }
 
         // Back into the water, moving as the climber was.
