@@ -92,6 +92,11 @@ namespace Rubickanov.Audio
         private const float MinDecibels = -80f;
         // Unity's own default AudioSource.priority: what the SoundConfig path always plays with in 2D.
         private const int UnityDefaultPriority = 128;
+        // A NearestFirst newcomer must be this many times nearer than the copy it replaces: 6 dB, so of two alike neither
+        // cuts the other, and the louder one covers the fade.
+        private const float NearerBy = 2f;
+        // Of a copy that gives way, s: no click, and over before it could be heard as an echo.
+        private const float GiveWayFade = 0.05f;
 
         /// <param name="space">Applies <see cref="SoundConfig.Kind"/> to point and attached plays; null: kinds are ignored.</param>
         public UnityAudioService(AudioServiceConfig config, SoundSpace? space = null)
@@ -320,7 +325,7 @@ namespace Rubickanov.Audio
 
             var kind = at.HasValue ? cue.Kind : null;
             bool reaches = Reaches(kind, at);
-            if (reaches) MakeRoom(cue);
+            if (reaches) MakeRoom(cue, at);
             _cues.TryGetValue(cue, out var state);
             AudioSource? source = null;
             if (PassesCueLimits(cue, in state))
@@ -352,17 +357,41 @@ namespace Rubickanov.Audio
         private bool PassesInterval(SoundCue cue, in CueState state) =>
             cue.MinInterval <= 0f || !state.Started || _now() - state.LastStart >= cue.MinInterval;
 
-        // A cue at its MaxInstances stops the oldest one-shot of it nobody hears, for a copy about to be heard.
-        private void MakeRoom(SoundCue cue)
+        // A cue at its MaxInstances, for a copy about to be heard: stops the oldest one-shot of it nobody hears, else,
+        // for a NearestFirst cue, fades out the farthest one if the new copy is clearly nearer. Loops are not in this list.
+        private void MakeRoom(SoundCue cue, Vector3? at)
         {
             if (_space == null || !_cues.TryGetValue(cue, out var state)) return;
             if (!AtMaxInstances(cue, in state) || !PassesInterval(cue, in state)) return;
+            var kind = cue.Kind;
+            // Without a distance law nearer is not louder.
+            float? near = cue.NearestFirst && at.HasValue && kind != null && kind.Law != DistanceLaw.External
+                ? _space.DistanceTo(at.Value) : null;
+            AudioSource? farthest = null;
+            float most = 0f;
             for (var node = _activeSources.First; node != null; node = node.Next)
             {
-                if (_voices[node.Value].Cue != cue || Reaches(node.Value)) continue;
-                ReturnSource(node.Value);
-                return;
+                var source = node.Value;
+                if (_voices[source].Cue != cue) continue;
+                if (!Reaches(source))
+                {
+                    ReturnSource(source);
+                    return;
+                }
+                if (near == null || _voices[source].Kind == null) continue;
+                float distance = _space.DistanceTo(source.transform.position) ?? 0f;
+                if (distance <= most) continue;
+                farthest = source;
+                most = distance;
             }
+
+            // Within Reference every copy is equally loud.
+            if (farthest == null || most < NearerBy * Mathf.Max(near!.Value, kind!.Reference)) return;
+            if (!_sourceHandles.TryGetValue(farthest, out long id)) return;
+            StopSound(new SoundHandle(id), GiveWayFade);
+            _cues.TryGetValue(cue, out state);
+            state.Cut++;
+            _cues[cue] = state;
         }
 
         // False only for a sound whose kind is silent at that distance; a flat or kind-less one always reaches.
@@ -1219,7 +1248,7 @@ namespace Rubickanov.Audio
         public void Describe(List<CueStats> into)
         {
             foreach (var (cue, state) in _cues)
-                if (cue != null) into.Add(new CueStats(cue, state.Played, state.Dropped, state.Playing, state.Last));
+                if (cue != null) into.Add(new CueStats(cue, state.Played, state.Dropped, state.Playing, state.Last, state.Cut));
         }
 
         public bool LogPlays

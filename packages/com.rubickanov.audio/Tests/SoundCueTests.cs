@@ -353,6 +353,81 @@ namespace Rubickanov.Audio.Tests
         }
 
         [Test]
+        public void PlayAt_NearestFirst_NearCopyTakesTheFarthestWhichFadesOut()
+        {
+            using var service = ServiceHeardFromOrigin(8, out var kind);
+            var step = Cue(1, maxInstances: 2, kind: kind, nearestFirst: true);
+            var far = service.PlayAt(step, At(kind, 0.4f));
+            var farthest = service.PlayAt(step, At(kind, 0.5f));
+            var farthestSource = Playing(service)[1];
+
+            Assert.IsTrue(service.PlayAt(step, Vector3.forward).IsValid);
+
+            Assert.IsTrue(Holds(service, far));
+            Assert.IsFalse(Holds(service, farthest));
+            CollectionAssert.Contains(GetField<List<AudioSource>>(service, "_fadingSources"), farthestSource, "faded, not cut dead");
+            Assert.AreEqual(2, Stats(step, service).Playing);
+            Assert.AreEqual(0, Stats(step, service).Dropped);
+            Assert.AreEqual(1, Stats(step, service).Cut);
+        }
+
+        [Test]
+        public void PlayAt_NearestFirstThatGaveWay_DoesNotTakeItsPlaceBack()
+        {
+            using var service = ServiceHeardFromOrigin(8, out var kind);
+            var step = Cue(1, maxInstances: 1, kind: kind, nearestFirst: true);
+            service.PlayAt(step, At(kind, 0.5f));
+            var near = service.PlayAt(step, Vector3.forward);
+
+            Assert.IsFalse(service.PlayAt(step, At(kind, 0.5f)).IsValid);
+            Assert.IsTrue(Holds(service, near));
+        }
+
+        [Test]
+        public void PlayAt_NearestFirstALittleNearer_DropsTheNewcomer()
+        {
+            using var service = ServiceHeardFromOrigin(8, out var kind);
+            var step = Cue(1, maxInstances: 1, kind: kind, nearestFirst: true);
+            var first = service.PlayAt(step, At(kind, 0.5f));
+
+            Assert.IsFalse(service.PlayAt(step, At(kind, 0.35f)).IsValid);
+            Assert.IsTrue(Holds(service, first));
+        }
+
+        [Test]
+        public void PlayAt_NearestFirstBothWithinReference_DropsTheNewcomer()
+        {
+            using var service = ServiceHeardFromOrigin(8, out var kind);
+            var step = Cue(1, maxInstances: 1, kind: kind, nearestFirst: true);
+            service.PlayAt(step, Vector3.forward * kind.Reference);
+
+            Assert.IsFalse(service.PlayAt(step, Vector3.forward * (kind.Reference * 0.1f)).IsValid, "both at full level");
+        }
+
+        [Test]
+        public void PlayAt_NearerWithoutNearestFirst_DropsTheNewcomer()
+        {
+            using var service = ServiceHeardFromOrigin(8, out var kind);
+            var horn = Cue(1, maxInstances: 1, kind: kind);
+            var first = service.PlayAt(horn, At(kind, 0.5f));
+
+            Assert.IsFalse(service.PlayAt(horn, Vector3.forward).IsValid);
+            Assert.IsTrue(Holds(service, first));
+        }
+
+        [Test]
+        public void PlayAt_NearestFirstTakenByALoop_LeavesTheLoop()
+        {
+            using var service = ServiceHeardFromOrigin(8, out var kind);
+            var rattle = Cue(1, maxInstances: 1, kind: kind, nearestFirst: true);
+            var loop = service.LoopAt(rattle, At(kind, 0.5f));
+
+            Assert.IsFalse(service.PlayAt(rattle, Vector3.forward).IsValid);
+            Assert.AreEqual(1f, LoopSourceOf(service, loop).volume, 1e-4f);
+            Assert.IsNotNull(LoopSourceOf(service, loop).resource);
+        }
+
+        [Test]
         public void Pool_FullWithOneOutOfReach_NearSoundTakesItWhateverItsRank()
         {
             using var service = ServiceHeardFromOrigin(2, out var kind);
@@ -501,16 +576,19 @@ namespace Rubickanov.Audio.Tests
             return new UnityAudioService(_config, _space);
         }
 
-        private static Vector3 Far(SoundKind kind) => Vector3.forward * (kind.Max * 2f);
+        private static Vector3 Far(SoundKind kind) => At(kind, 2f);
+
+        private static Vector3 At(SoundKind kind, float shareOfMax) => Vector3.forward * (kind.Max * shareOfMax);
 
         private static bool Holds(UnityAudioService service, SoundHandle handle) =>
             GetField<Dictionary<long, AudioSource>>(service, "_handleSources").ContainsKey(
                 (long)typeof(SoundHandle).GetField("_id", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(handle));
 
         private SoundCue Cue(int variants, int priority = SoundPriority.Default, int maxInstances = 0, float minInterval = 0f,
-            float volume = 1f, SoundKind? kind = null) =>
+            float volume = 1f, SoundKind? kind = null, bool nearestFirst = false) =>
             Track(SoundCue.Create(Enumerable.Range(0, variants).Select(_ => (AudioResource)Track(CuePickTests.NewClip())).ToArray(),
-                volume: volume, kind: kind, priority: priority, maxInstances: maxInstances, minInterval: minInterval));
+                volume: volume, kind: kind, priority: priority, maxInstances: maxInstances, minInterval: minInterval,
+                nearestFirst: nearestFirst));
 
         private SoundConfig MakeSound(int priority)
         {

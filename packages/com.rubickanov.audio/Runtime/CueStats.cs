@@ -13,8 +13,12 @@ namespace Rubickanov.Audio
         /// <summary>-1 before the first.</summary>
         public readonly int LastVariant;
 
-        public CueStats(SoundCue cue, int played, int dropped, int playing, int lastVariant)
+        /// <summary>Audible copies faded out for a nearer one (<see cref="SoundCue.NearestFirst"/>).</summary>
+        public readonly int Cut;
+
+        public CueStats(SoundCue cue, int played, int dropped, int playing, int lastVariant, int cut = 0)
         {
+            Cut = cut;
             Cue = cue;
             Played = played;
             Dropped = dropped;

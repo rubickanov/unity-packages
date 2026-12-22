@@ -30,6 +30,8 @@ namespace Rubickanov.Audio
 
         /// <summary>Starts heard (played or started as a loop).</summary>
         public int Played;
+        /// <summary>Audible copies faded out for a nearer one (<see cref="SoundCue.NearestFirst"/>).</summary>
+        public int Cut;
         /// <summary>Starts dropped by the cue's limits or by a full pool.</summary>
         public int Dropped;
         /// <summary>Copies playing now.</summary>

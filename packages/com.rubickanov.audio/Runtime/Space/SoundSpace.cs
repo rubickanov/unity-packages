@@ -377,6 +377,13 @@ namespace Rubickanov.Audio
             return ears == null || (at - ears.position).sqrMagnitude < kind.Max * kind.Max;
         }
 
+        // From the ears, m; null when nothing listens.
+        internal float? DistanceTo(Vector3 at)
+        {
+            Transform? ears = ResolveListener();
+            return ears == null ? null : Vector3.Distance(at, ears.position);
+        }
+
         public bool Contains(SpatialHandle handle) => TryGet(handle, out _);
 
         /// <summary>What each registered source is now (consoles, checks): appended to <paramref name="into"/>.</summary>

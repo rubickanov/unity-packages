@@ -48,6 +48,8 @@ namespace Rubickanov.Audio
         public int MaxInstances { get; private set; }
         [field: SerializeField, Min(0f), Tooltip("Seconds between two starts of this sound. 0: no limit.")]
         public float MinInterval { get; private set; }
+        [field: SerializeField, Tooltip("At MaxInstances a copy at least twice as near to the ears takes the place of the farthest one, which fades out. For short sounds of a crowd (steps, slaps), not for ones that matter to their end. Off: the new one is dropped.")]
+        public bool NearestFirst { get; private set; }
         [field: SerializeField, Tooltip("Keeps playing while AudioListener.pause is set.")]
         public bool PlaysOnPause { get; private set; }
 
@@ -66,7 +68,7 @@ namespace Rubickanov.Audio
         public static SoundCue Create(AudioResource[] variants, PickMode pick = PickMode.RandomNoRepeat, float volume = 1f,
             float volumeJitter = 0f, float pitchJitter = 0f, AudioMixerGroup? output = null, SoundKind? kind = null,
             int priority = SoundPriority.Default, int maxInstances = 0, float minInterval = 0f, bool playsOnPause = false,
-            string note = "")
+            string note = "", bool nearestFirst = false)
         {
             var cue = CreateInstance<SoundCue>();
             cue.Variants = variants ?? Array.Empty<AudioResource>();
@@ -81,6 +83,7 @@ namespace Rubickanov.Audio
             cue.MinInterval = Mathf.Max(0f, minInterval);
             cue.PlaysOnPause = playsOnPause;
             cue.Note = note ?? "";
+            cue.NearestFirst = nearestFirst;
             return cue;
         }
 
