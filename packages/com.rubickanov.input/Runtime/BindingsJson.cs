@@ -30,8 +30,11 @@ namespace Rubickanov.Input
             return text.ToString();
         }
 
-        /// <summary>The keys in <paramref name="json"/>; throws <see cref="FormatException"/> for anything else.</summary>
-        public static Dictionary<string, string> Read(string json)
+        /// <summary>
+        /// The keys in <paramref name="json"/>, null for one that is no text; throws <see cref="FormatException"/> when the
+        /// whole is not that.
+        /// </summary>
+        public static Dictionary<string, string?> Read(string json)
         {
             var reader = new Reader(json);
             if (reader.Value() is not Dictionary<string, object?> root)
@@ -46,7 +49,7 @@ namespace Rubickanov.Input
                 throw new FormatException($"format {format ?? "none"}, this build reads {CurrentFormat}");
             }
 
-            var keys = new Dictionary<string, string>();
+            var keys = new Dictionary<string, string?>();
             if (root.TryGetValue("keys", out object? found) && found != null)
             {
                 if (found is not Dictionary<string, object?> map)
@@ -56,7 +59,7 @@ namespace Rubickanov.Input
 
                 foreach (KeyValuePair<string, object?> key in map)
                 {
-                    keys[key.Key] = key.Value as string ?? throw new FormatException($"{key.Key} is not a path");
+                    keys[key.Key] = key.Value as string;
                 }
             }
 

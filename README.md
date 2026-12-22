@@ -86,7 +86,7 @@ git commit && git push                    # 3. here
 | `audio` | 3.5.4 | Audio service: SFX pooling, music, mixer volume, 3D sound kinds, propagation delay, loudness, output true-peak limiter, mixer kit |
 | `character` | 5.4.0 | Character body: KCC motor, Animancer animator, ragdoll and get-up, feet/head/seat IK (the game provides KCC and Animancer; not in `unity-project-pckgs`) |
 | `devconsole` | 5.2.0 | In-game dev console |
-| `input` | 1.2.0 | Input System helpers each game needs |
+| `input` | 1.5.0 | Input System helpers each game needs |
 | `kinematics` | 1.0.0 | Deterministic pose maths on double: DetMath, two-bone IK, foot contact, pelvis tilt, head look, springs |
 | `log` | 1.3.0 | Named log channels |
 | `report` | 1.0.0 | Bug reports over the Sentry Unity SDK: errors once a session, log tail, feedback with screenshot, frame-rate metrics, no personal data (the game provides Sentry; not in `unity-project-pckgs`) |

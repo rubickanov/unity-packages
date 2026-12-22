@@ -126,14 +126,14 @@ RebindSlot jump = bindings.Find("jump");
 RebindResult result = await bindings.ListenAsync(jump, ct); // Esc or Start backs out; every map is blocked meanwhile
 
 if (result.Kind == RebindKind.Taken && await AskSwap(result.Slot, result.Other))
-    result = bindings.Swap(result);                         // the other slot takes jump's old key
+    result = bindings.Swap(result);                         // the two keys trade places
 
 bindings.Set(jump, "<Keyboard>/f");                         // Bound, Taken, Unchanged or Refused
 bindings.Reset(jump);
 bindings.ResetAll(ControlScheme.Pad);
 ```
 
-A keyboard slot takes keys (not Esc, Win/Cmd, Menu) and mouse buttons; a pad slot takes pad buttons, not the ways of sticks and the d-pad. A stick, the d-pad or one of their axes bound alone (`leftStick/x`) is no slot: no button could stand in for it. A key another slot of the same scheme has comes back `Taken` and changes nothing until `Swap`. Sides the game never reads at once may share keys: `new RebindOptions(...).Apart("Player", "Vehicle")` lets W walk and drive, `.Apart("Vehicle/Throttle, Vehicle/Brake", "Vehicle/GripLeft, Vehicle/GripRight")` lets a trigger drive and hold on, so neither a rebind nor `LoadJson` calls it a clash. `.Follow("Player/Interact", "Desk/Take")` makes actions that repeat a key where its action cannot be read follow it: a follower has no slot, each of its bindings takes the key of the leader's slot of its scheme (one for one, composite parts in the same order, or the bindings throw), on a rebind, swap, reset and load, and its key clashes as the leader's; `.Follow(leader, ControlScheme.Keys, ...)` makes only that scheme's keys follow; saved keys are the slots' alone. `.Group("keys.group.foot", ...)` orders a settings screen's rows under sub-headings. `RebindOptions` changes the cancel keys and the exclusions.
+A keyboard slot takes keys (not Esc, Win/Cmd, Menu) and mouse buttons; a pad slot takes pad buttons, not the ways of sticks and the d-pad. A stick, the d-pad or one of their axes bound alone (`leftStick/x`) is no slot: no button could stand in for it. A key another slot of the same scheme has comes back `Taken` and changes nothing until `Swap`. A swap leaves no clash: every slot the new key would clash with takes the old one, a slot that shared the old key and clashes with one of those takes the new one, and so on (`RebindResult.Others`, known before the player agrees). When one of them cannot take its key the answer is `Refused` at once, with that slot as `Other`, and nothing is asked. A slot always takes its own default, an excluded one too. Sides the game never reads at once may share keys: `new RebindOptions(...).Apart("Player", "Vehicle")` lets W walk and drive, `.Apart("Vehicle/Throttle, Vehicle/Brake", "Vehicle/GripLeft, Vehicle/GripRight")` lets a trigger drive and hold on, so neither a rebind nor `LoadJson` calls it a clash; `.Apart(ControlScheme.Pad, ...)` holds for the pad's buttons only. `.Follow("Player/Interact", "Desk/Take")` makes actions that repeat a key where its action cannot be read follow it: a follower has no slot, each of its bindings takes the key of the leader's slot of its scheme (one for one, composite parts in the same order, or the bindings throw), on a rebind, swap, reset and load, and its key clashes as the leader's; `.Follow(leader, ControlScheme.Keys, ...)` makes only that scheme's keys follow; saved keys are the slots' alone. `.Group("keys.group.foot", ...)` orders a settings screen's rows under sub-headings. `RebindOptions` changes the cancel keys and the exclusions (`PadExcluded` without `<Gamepad>/dpad/*` makes the d-pad four buttons); `.Exclude("Phone/Tap", "<Gamepad>/dpad/left")` keeps keys from one action's slots, a fixed key it is read with.
 
 ### Keeping the keys
 
@@ -145,7 +145,7 @@ try { bindings.LoadJson(PlayerPrefs.GetString("controls", "")); }
 catch (FormatException) { /* not the keys' JSON: defaults stay */ }
 ```
 
-The JSON holds only the keys that differ from the defaults, by slot id. A slot that is gone or a key it no longer takes is dropped with a warning; two slots of a scheme on one key send that scheme back to its defaults.
+The JSON holds only the keys that differ from the defaults, by slot id. A slot that is gone or a key it no longer takes is dropped with a warning; of two slots that clash on one key one goes back to its default. The rest stay.
 
 ### Local co-op
 

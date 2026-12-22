@@ -44,15 +44,18 @@ namespace Rubickanov.Input
         Bound,
 
         /// <summary>
-        /// Another slot has the key (<see cref="RebindResult.Other"/>); nothing changed. The player is asked, and a yes
-        /// is <see cref="ControlBindings.Swap"/>.
+        /// Another slot has the key (<see cref="RebindResult.Other"/>) and the two keys can trade places; nothing changed.
+        /// The player is asked, and a yes is <see cref="ControlBindings.Swap"/>.
         /// </summary>
         Taken,
 
         /// <summary>The slot already has the key.</summary>
         Unchanged,
 
-        /// <summary>Not a key this slot takes: another scheme's device, the cancel keys, the OS keys, the mouse's movement.</summary>
+        /// <summary>
+        /// Not a key this slot takes: another scheme's device, the cancel keys, the OS keys, the mouse's movement. With
+        /// <see cref="RebindResult.Other"/>: that slot would have to trade keys with it and cannot take the other key.
+        /// </summary>
         Refused,
 
         /// <summary>The player backed out (Esc, Start) or the listening was called off.</summary>
@@ -71,13 +74,23 @@ namespace Rubickanov.Input
         /// <summary>Taken: the slot that has the key. Bound by a swap: the slot that took this slot's old key.</summary>
         public readonly RebindSlot? Other;
 
-        public RebindResult(RebindKind kind, RebindSlot slot, string? path, RebindSlot? other = null)
+        private readonly IReadOnlyList<RebindSlot>? _others;
+
+        public RebindResult(RebindKind kind, RebindSlot slot, string? path, RebindSlot? other = null,
+            IReadOnlyList<RebindSlot>? others = null)
         {
             Kind = kind;
             Slot = slot;
             Path = path;
             Other = other;
+            _others = others;
         }
+
+        /// <summary>
+        /// Taken: every other slot whose key a swap changes, <see cref="Other"/> among them. Bound by a swap: every other
+        /// slot whose key it changed. Empty otherwise.
+        /// </summary>
+        public IReadOnlyList<RebindSlot> Others => _others ?? Array.Empty<RebindSlot>();
 
         public override string ToString() => Other != null ? $"{Kind} {Slot} {Path} ({Other})" : $"{Kind} {Slot} {Path}";
     }
@@ -85,7 +98,7 @@ namespace Rubickanov.Input
     /// <summary>
     /// The player's own keys for the actions <see cref="RebindOptions"/> names; every other binding stays fixed. A key
     /// another slot of the same scheme has comes back <see cref="RebindKind.Taken"/> and changes nothing until the player
-    /// agrees to swap (<see cref="Swap"/>). The keys go out and come back as JSON (<see cref="ToJson"/>,
+    /// agrees to swap (<see cref="Swap"/>). No rebind, swap or load leaves two slots that clash on one key. The keys go out and come back as JSON (<see cref="ToJson"/>,
     /// <see cref="LoadJson"/>), only those that differ from the defaults, by slot id; <see cref="Changed"/> says when to
     /// keep them. One per input.
     /// </summary>
@@ -148,8 +161,8 @@ namespace Rubickanov.Input
         public bool IsDefault(RebindSlot slot) => Same(Current(slot), Default(slot));
 
         /// <summary>
-        /// The other slot of <paramref name="slot"/>'s scheme that has <paramref name="path"/>, not counting maps
-        /// <see cref="RebindOptions.Apart"/> from its own; null for none. A slot's followers count as the slot: the key
+        /// The first other slot of <paramref name="slot"/>'s scheme that has <paramref name="path"/>, not counting actions
+        /// <see cref="RebindOptions.Apart(string[])"/> from its own; null for none. A slot's followers count as the slot: the key
         /// clashes if any of the one's actions is read with any of the other's.
         /// </summary>
         public RebindSlot? Holder(RebindSlot slot, string path)
@@ -179,9 +192,11 @@ namespace Rubickanov.Input
         }
 
         /// <summary>
-        /// The player agreed to <paramref name="taken"/>: its slot takes the key and the slot that had it takes the slot's
-        /// old key, as one change. Comes back Bound with the other slot, or as <see cref="Set"/> would if the key has come
-        /// free or moved on since.
+        /// The player agreed to <paramref name="taken"/>: the two keys trade places, as one change. The slot takes the key
+        /// and the slots it clashes with there take its old one; a slot that shared the old key and clashes with one of
+        /// those takes the new key in turn, and so on, so nothing clashes after (<see cref="RebindResult.Others"/>). Comes
+        /// back Bound with the other slot, Refused if one of the slots cannot take its key, or as <see cref="Set"/> would
+        /// if the key has come free or moved on since.
         /// </summary>
         public RebindResult Swap(RebindResult taken)
         {
@@ -192,11 +207,21 @@ namespace Rubickanov.Input
                 return taken.Path != null ? Set(slot, taken.Path) : taken;
             }
 
+            RebindResult trade = Trade(slot, taken.Path, other);
+            if (trade.Kind != RebindKind.Taken)
+            {
+                return trade;
+            }
+
             string old = Current(slot);
-            Apply(other, old);
+            foreach (RebindSlot moved in trade.Others)
+            {
+                Apply(moved, Same(Current(moved), old) ? taken.Path : old);
+            }
+
             Apply(slot, taken.Path);
             _changed.OnNext(Unit.Default);
-            return new RebindResult(RebindKind.Bound, slot, taken.Path, other);
+            return new RebindResult(RebindKind.Bound, slot, taken.Path, other, trade.Others);
         }
 
         /// <summary>Gives <paramref name="slot"/> its default key back; Taken if another slot has it now.</summary>
@@ -269,37 +294,38 @@ namespace Rubickanov.Input
         /// <summary>
         /// Takes the keys kept as <see cref="ToJson"/> wrote them: every slot the JSON leaves out has its default. Throws
         /// <see cref="FormatException"/>, changing nothing, when <paramref name="json"/> is not that: keep the text aside.
-        /// A slot that is gone or a key the slot does not take is dropped with a warning; if two slots of a scheme end up
-        /// on one key, that scheme goes back to its defaults, which never share. <paramref name="source"/> names where the
-        /// text came from in the warnings. Not a <see cref="Changed"/>: the keys are as kept.
+        /// A slot that is gone or a key the slot does not take is dropped with a warning; of two slots that clash on one key
+        /// one goes back to its default, and only as many as it takes: the defaults never clash, the other keys stay.
+        /// <paramref name="source"/> names where the text came from in the warnings. Not a <see cref="Changed"/>: the keys
+        /// are as kept.
         /// </summary>
         public void LoadJson(string json, string source = "controls")
         {
-            Dictionary<string, string> keys = BindingsJson.Read(json);
-            foreach (RebindSlot slot in _slots)
-            {
-                Clear(slot);
-            }
-
-            foreach (KeyValuePair<string, string> key in keys)
+            Dictionary<string, string?> keys = BindingsJson.Read(json);
+            var kept = new Dictionary<RebindSlot, string>();
+            foreach (KeyValuePair<string, string?> key in keys)
             {
                 RebindSlot? slot = Find(key.Key);
                 if (slot == null)
                 {
                     Debug.LogWarning($"[Input] {source}: no key is called {key.Key}; its {key.Value} is dropped");
                 }
-                else if (!Takes(slot, key.Value))
+                else if (key.Value == null || !Takes(slot, key.Value))
                 {
-                    Debug.LogWarning($"[Input] {source}: {key.Value} is not a key {slot.Id} takes; it keeps {Default(slot)}");
+                    Debug.LogWarning($"[Input] {source}: {key.Value ?? "no text"} is not a key {slot.Id} takes; it keeps {Default(slot)}");
                 }
                 else
                 {
-                    Apply(slot, key.Value);
+                    kept[slot] = key.Value;
                 }
             }
 
-            ResetSchemesThatShare(source, ControlScheme.Keys);
-            ResetSchemesThatShare(source, ControlScheme.Pad);
+            foreach (RebindSlot slot in _slots)
+            {
+                Apply(slot, kept.TryGetValue(slot, out string? path) ? path : Default(slot));
+            }
+
+            ResetClashing(source);
         }
 
         public void Dispose()
@@ -348,6 +374,8 @@ namespace Rubickanov.Input
             ReadOnlyArray<InputDevice>? devices = _input.devices;
             InputActionRebindingExtensions.RebindingOperation operation =
                 (devices == null ? slot.Action.PerformInteractiveRebinding(slot.BindingIndex) : PlayersOperation(slot))
+                // A slot is one key whatever its action reads: a d-pad's way, not the d-pad whole nor its axis.
+                .WithExpectedControlType("Button")
                 .WithMagnitudeHavingToBeGreaterThan(_options.Actuation)
                 .OnMatchWaitForAnother(_options.SettleTime)
                 .OnPotentialMatch(op =>
@@ -379,53 +407,33 @@ namespace Rubickanov.Input
                 HearOnly(operation, slot.Scheme, devices.Value);
             }
 
-            foreach (string excluded in slot.Scheme == ControlScheme.Pad ? _options.PadExcluded : _options.KeysExcluded)
+            // A pattern over the slot's own default stays out, or the player could not press that key back; Set refuses
+            // the others it covers.
+            foreach (IReadOnlyList<string> patterns in new[] { ExcludedFor(slot.Scheme), _options.ExcludedFor(NameOf(slot.Action)) })
             {
-                operation.WithControlsExcluding(excluded);
+                foreach (string excluded in patterns)
+                {
+                    if (!Matches(excluded, Default(slot)))
+                    {
+                        operation.WithControlsExcluding(excluded);
+                    }
+                }
             }
 
             return operation;
         }
 
         // PerformInteractiveRebinding without a target binding: a target binding in a control scheme lets in every device
-        // the scheme names, every pad among them. The slot is applied by Set anyway; a composite's part still looks for
-        // its part's kind of control.
-        private static InputActionRebindingExtensions.RebindingOperation PlayersOperation(RebindSlot slot)
-        {
-            InputActionRebindingExtensions.RebindingOperation operation =
-                new InputActionRebindingExtensions.RebindingOperation()
-                    .WithAction(slot.Action)
-                    .WithControlsExcluding("<Pointer>/delta")
-                    .WithControlsExcluding("<Pointer>/position")
-                    .WithControlsExcluding("<Touchscreen>/touch*/position")
-                    .WithControlsExcluding("<Touchscreen>/touch*/delta")
-                    .WithControlsExcluding("<Mouse>/clickCount")
-                    .WithMatchingEventsBeingSuppressed();
-            if (slot.Part != null)
-            {
-                string? layout = InputBindingComposite.GetExpectedControlLayoutName(CompositeOf(slot), slot.Part);
-                if (!string.IsNullOrEmpty(layout))
-                {
-                    operation.WithExpectedControlType(layout);
-                }
-            }
-
-            return operation;
-        }
-
-        private static string CompositeOf(RebindSlot slot)
-        {
-            ReadOnlyArray<InputBinding> bindings = slot.Action.bindings;
-            for (int i = slot.BindingIndex; i >= 0; i--)
-            {
-                if (bindings[i].isComposite)
-                {
-                    return bindings[i].GetNameOfComposite();
-                }
-            }
-
-            return "";
-        }
+        // the scheme names, every pad among them. The slot is applied by Set anyway.
+        private static InputActionRebindingExtensions.RebindingOperation PlayersOperation(RebindSlot slot) =>
+            new InputActionRebindingExtensions.RebindingOperation()
+                .WithAction(slot.Action)
+                .WithControlsExcluding("<Pointer>/delta")
+                .WithControlsExcluding("<Pointer>/position")
+                .WithControlsExcluding("<Touchscreen>/touch*/position")
+                .WithControlsExcluding("<Touchscreen>/touch*/delta")
+                .WithControlsExcluding("<Mouse>/clickCount")
+                .WithMatchingEventsBeingSuppressed();
 
         private bool HasDeviceFor(ControlScheme scheme)
         {
@@ -510,15 +518,52 @@ namespace Rubickanov.Input
             }
 
             RebindSlot? other = Holder(slot, path);
-            return other != null
-                ? new RebindResult(RebindKind.Taken, slot, path, other)
-                : new RebindResult(RebindKind.Bound, slot, path);
+            return other != null ? Trade(slot, path, other) : new RebindResult(RebindKind.Bound, slot, path);
         }
 
-        // A key of the slot's own devices that nothing else needs.
+        // What the slot taking a key other has would come to: Taken with every slot that moves, or Refused with the one
+        // that cannot. Each mover sends the slots it clashes with where it goes the opposite way, until none is left:
+        // between the two keys the clashing slots only change sides, and slots of one side did not clash before.
+        private RebindResult Trade(RebindSlot slot, string path, RebindSlot other)
+        {
+            string old = Current(slot);
+            var moved = new List<RebindSlot> { slot };
+            for (int i = 0; i < moved.Count; i++)
+            {
+                RebindSlot mover = moved[i];
+                string to = Same(Current(mover), old) ? path : old;
+                if (!Takes(mover, to))
+                {
+                    return new RebindResult(RebindKind.Refused, slot, path, mover == slot ? null : mover);
+                }
+
+                foreach (RebindSlot met in _slots)
+                {
+                    if (met.Scheme == slot.Scheme && Same(Current(met), to) && !moved.Contains(met) && Clash(mover, met))
+                    {
+                        moved.Add(met);
+                    }
+                }
+            }
+
+            moved.RemoveAt(0);
+            return new RebindResult(RebindKind.Taken, slot, path, other, moved);
+        }
+
+        // A key of the slot's own devices that nothing else needs; its own default whatever the exclusions say.
         private bool Takes(RebindSlot slot, string path)
         {
             if (string.IsNullOrEmpty(path))
+            {
+                return false;
+            }
+
+            if (Same(path, Default(slot)))
+            {
+                return true;
+            }
+
+            if (Matches(_options.ExcludedFor(NameOf(slot.Action)), path))
             {
                 return false;
             }
@@ -532,7 +577,7 @@ namespace Rubickanov.Input
             if (slot.Scheme == ControlScheme.Pad)
             {
                 return InputSystem.IsFirstLayoutBasedOnSecond(layout, "Gamepad") && !Same(path, _options.CancelButton) &&
-                       !Matches(_options.PadExcluded, path);
+                       !IsWholeStick(path) && !Matches(_options.PadExcluded, path);
             }
 
             if (InputSystem.IsFirstLayoutBasedOnSecond(layout, "Keyboard"))
@@ -544,17 +589,16 @@ namespace Rubickanov.Input
                    Matches(_options.MouseButtons, "<Mouse>/" + control);
         }
 
+        private IReadOnlyList<string> ExcludedFor(ControlScheme scheme) =>
+            scheme == ControlScheme.Pad ? _options.PadExcluded : _options.KeysExcluded;
+
         private void Apply(RebindSlot slot, string path)
         {
             Override(slot.Action, slot.BindingIndex, path);
             Sync(slot);
         }
 
-        private void Clear(RebindSlot slot)
-        {
-            slot.Action.RemoveBindingOverride(slot.BindingIndex);
-            Sync(slot);
-        }
+        private void Clear(RebindSlot slot) => Apply(slot, Default(slot));
 
         // The slot's followers take its key.
         private void Sync(RebindSlot slot)
@@ -571,13 +615,18 @@ namespace Rubickanov.Input
             }
         }
 
+        // Changes only a key that differs: Unity resolves every binding of the asset again on each call.
         private static void Override(InputAction action, int bindingIndex, string path)
         {
-            if (Same(path, action.bindings[bindingIndex].path))
+            InputBinding binding = action.bindings[bindingIndex];
+            if (Same(path, binding.path))
             {
-                action.RemoveBindingOverride(bindingIndex);
+                if (binding.hasOverrides)
+                {
+                    action.RemoveBindingOverride(bindingIndex);
+                }
             }
-            else
+            else if (!string.Equals(path, binding.overridePath, StringComparison.Ordinal))
             {
                 action.ApplyBindingOverride(bindingIndex, path);
             }
@@ -590,7 +639,7 @@ namespace Rubickanov.Input
             {
                 foreach (InputAction b in ActionsOf(other))
                 {
-                    if (!_options.AreApart(NameOf(a), NameOf(b)))
+                    if (!_options.AreApart(NameOf(a), NameOf(b), slot.Scheme))
                     {
                         return true;
                     }
@@ -612,27 +661,24 @@ namespace Rubickanov.Input
             }
         }
 
-        private void ResetSchemesThatShare(string source, ControlScheme scheme)
+        // Of two slots that clash one goes back to its default, a kept key before a default one, and the look starts over:
+        // the default may meet another kept key. Ends, as each step leaves one kept key fewer.
+        private void ResetClashing(string source)
         {
-            foreach (RebindSlot slot in _slots)
+            for (int i = 0; i < _slots.Count; i++)
             {
-                RebindSlot? other = slot.Scheme == scheme ? Holder(slot, Current(slot)) : null;
-                if (other == null)
+                RebindSlot slot = _slots[i];
+                RebindSlot? other = Holder(slot, Current(slot));
+                RebindSlot? reset = other == null ? null : !IsDefault(other) ? other : !IsDefault(slot) ? slot : null;
+                if (reset == null)
                 {
                     continue;
                 }
 
-                Debug.LogWarning($"[Input] {source}: {slot.Id} and {other.Id} share {Current(slot)}; " +
-                                 $"the {scheme} keys go back to the defaults");
-                foreach (RebindSlot reset in _slots)
-                {
-                    if (reset.Scheme == scheme)
-                    {
-                        Clear(reset);
-                    }
-                }
-
-                return;
+                Debug.LogWarning($"[Input] {source}: {slot.Id} and {other} share {Current(slot)}; " +
+                                 $"{reset.Id} goes back to {Default(reset)}");
+                Clear(reset);
+                i = -1;
             }
         }
 
@@ -646,9 +692,7 @@ namespace Rubickanov.Input
         {
             foreach (string pattern in patterns)
             {
-                if (pattern.EndsWith("*", StringComparison.Ordinal)
-                        ? path.StartsWith(pattern.Substring(0, pattern.Length - 1), StringComparison.OrdinalIgnoreCase)
-                        : Same(pattern, path))
+                if (Matches(pattern, path))
                 {
                     return true;
                 }
@@ -656,6 +700,10 @@ namespace Rubickanov.Input
 
             return false;
         }
+
+        private static bool Matches(string pattern, string path) => pattern.EndsWith("*", StringComparison.Ordinal)
+            ? path.StartsWith(pattern.Substring(0, pattern.Length - 1), StringComparison.OrdinalIgnoreCase)
+            : Same(pattern, path);
 
         // A stick or the d-pad bound whole, or one of its axes (leftStick/x steers both ways), moves its action; no
         // button could stand in for it.

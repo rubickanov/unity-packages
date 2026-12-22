@@ -233,6 +233,131 @@ namespace Rubickanov.Input.Tests
         }
 
         [Test]
+        public void Swap_ASlotThatSharedTheOldKeyInTheWay_TakesTheNewOneToo()
+        {
+            RebindOptions options = new RebindOptions("Gameplay/Interact", "Desk/Take", "Menu/Restart").Apart("Gameplay", "Desk");
+            using var bindings = new ControlBindings(_input, _blocker, options);
+            RebindSlot interact = bindings.Find("interact");
+            RebindSlot take = bindings.Find("take");
+            RebindSlot restart = bindings.Find("restart");
+
+            RebindResult taken = bindings.Set(interact, "<Keyboard>/r");
+            Assert.That(taken.Other, Is.SameAs(restart));
+            Assert.That(taken.Others, Is.EquivalentTo(new[] { restart, take }), "said before the player agrees");
+
+            RebindResult swapped = bindings.Swap(taken);
+
+            Assert.That(swapped.Kind, Is.EqualTo(RebindKind.Bound));
+            Assert.That(swapped.Others, Is.EquivalentTo(new[] { restart, take }));
+            Assert.That(bindings.Current(interact), Is.EqualTo("<Keyboard>/r"));
+            Assert.That(bindings.Current(restart), Is.EqualTo("<Keyboard>/e"));
+            Assert.That(bindings.Current(take), Is.EqualTo("<Keyboard>/r"), "E is restart's now, read with the desk");
+
+            string json = bindings.ToJson();
+            bindings.LoadJson(json);
+            Assert.That(bindings.ToJson(), Is.EqualTo(json), "a load takes nothing back");
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
+        public void Swap_TwoSlotsHaveTheKey_BothTakeTheOldOne()
+        {
+            RebindOptions options = new RebindOptions("Gameplay/Interact", "Desk/Take", "Menu/Restart").Apart("Gameplay", "Desk");
+            using var bindings = new ControlBindings(_input, _blocker, options);
+
+            bindings.Swap(bindings.Set(bindings.Find("restart"), "<Keyboard>/e"));
+
+            Assert.That(bindings.Current(bindings.Find("restart")), Is.EqualTo("<Keyboard>/e"));
+            Assert.That(bindings.Current(bindings.Find("interact")), Is.EqualTo("<Keyboard>/r"));
+            Assert.That(bindings.Current(bindings.Find("take")), Is.EqualTo("<Keyboard>/r"));
+        }
+
+        [Test]
+        public void Set_KeyOfASlotThatCannotTakeTheOldOne_RefusedAndNamesIt()
+        {
+            RebindOptions options = new RebindOptions("Gameplay/Jump", "Gameplay/Sprint")
+                .Exclude("Gameplay/Sprint", "<Keyboard>/space");
+            using var bindings = new ControlBindings(_input, _blocker, options);
+
+            RebindResult result = bindings.Set(bindings.Find("jump"), "<Keyboard>/leftShift");
+
+            Assert.That(result.Kind, Is.EqualTo(RebindKind.Refused), "no question whose yes could not be kept");
+            Assert.That(result.Other, Is.SameAs(bindings.Find("sprint")));
+            Assert.That(bindings.Current(bindings.Find("jump")), Is.EqualTo("<Keyboard>/space"));
+        }
+
+        [Test]
+        public void Exclude_ThatActionsSlotsOnly()
+        {
+            RebindOptions options = new RebindOptions("Gameplay/Jump", "Gameplay/Sprint").Exclude("Gameplay/Jump", "<Keyboard>/f");
+            using var bindings = new ControlBindings(_input, _blocker, options);
+
+            Assert.That(bindings.Set(bindings.Find("jump"), "<Keyboard>/f").Kind, Is.EqualTo(RebindKind.Refused));
+            Assert.That(bindings.Set(bindings.Find("sprint"), "<Keyboard>/f").Kind, Is.EqualTo(RebindKind.Bound));
+        }
+
+        [Test]
+        public void DefaultAmongTheExcluded_ItsSlotAloneTakesItBack()
+        {
+            InputActionAsset asset = OneButton("Talk", "<Gamepad>/dpad/down");
+            try
+            {
+                using var blocker = new InputBlocker(asset);
+                using var bindings = new ControlBindings(asset, blocker, new RebindOptions("Voice/Talk"));
+                RebindSlot talk = bindings.Find("talk.pad");
+                bindings.Set(talk, "<Gamepad>/buttonNorth");
+                Assert.That(bindings.Set(talk, "<Gamepad>/dpad/left").Kind, Is.EqualTo(RebindKind.Refused));
+
+                UniTask<RebindResult> task = bindings.ListenAsync(talk, CancellationToken.None);
+                Press(_pad.dpad.down);
+                Settle();
+
+                Assert.That(task.GetAwaiter().GetResult().Kind, Is.EqualTo(RebindKind.Bound), "pressed");
+                Assert.That(bindings.IsDefault(talk), Is.True);
+            }
+            finally
+            {
+                TestInput.Destroy(asset);
+            }
+        }
+
+        [TestCase("Button")]
+        [TestCase("Axis")]
+        [TestCase("")]
+        public void ListenAsync_DpadLetIn_BindsItsWay(string control)
+        {
+            InputActionAsset asset = OneButton("Throttle", "<Gamepad>/rightTrigger", control);
+            try
+            {
+                using var blocker = new InputBlocker(asset);
+                using var bindings = new ControlBindings(asset, blocker, new RebindOptions("Voice/Throttle")
+                {
+                    PadExcluded = new[] { "<Gamepad>/leftStick/*", "<Gamepad>/rightStick/*" },
+                });
+                RebindSlot slot = bindings.Find("throttle.pad");
+
+                UniTask<RebindResult> task = bindings.ListenAsync(slot, CancellationToken.None);
+                Press(_pad.dpad.left);
+                Settle();
+
+                Assert.That(task.GetAwaiter().GetResult().Kind, Is.EqualTo(RebindKind.Bound));
+                Assert.That(bindings.Current(slot), Is.EqualTo("<Gamepad>/dpad/left"), "not the d-pad whole nor its axis");
+            }
+            finally
+            {
+                TestInput.Destroy(asset);
+            }
+        }
+
+        private static InputActionAsset OneButton(string name, string button, string control = "Button")
+        {
+            var asset = ScriptableObject.CreateInstance<InputActionAsset>();
+            asset.AddActionMap("Voice").AddAction(name, control == "Button" ? InputActionType.Button : InputActionType.Value,
+                expectedControlLayout: control).AddBinding(button);
+            return asset;
+        }
+
+        [Test]
         public void Set_OneWayOfAComposite_ChangesAlone()
         {
             Assert.That(_bindings.Set(Slot("move.up"), "<Keyboard>/i").Kind, Is.EqualTo(RebindKind.Bound));
@@ -368,6 +493,16 @@ namespace Rubickanov.Input.Tests
         }
 
         [Test]
+        public void ActionsApart_OneScheme_TheOtherSchemesKeysClash()
+        {
+            RebindOptions apart = new RebindOptions("Gameplay/Jump", "Menu/Restart").Apart(ControlScheme.Pad, "Gameplay", "Menu");
+            using var bindings = new ControlBindings(_input, _blocker, apart);
+
+            Assert.That(bindings.Set(bindings.Find("restart.pad"), "<Gamepad>/buttonSouth").Kind, Is.EqualTo(RebindKind.Bound));
+            Assert.That(bindings.Set(bindings.Find("restart"), "<Keyboard>/space").Kind, Is.EqualTo(RebindKind.Taken));
+        }
+
+        [Test]
         public void Follow_LeaderChangedAnyWay_FollowerTakesItsKey()
         {
             RebindOptions options = new RebindOptions("Gameplay/Interact", "Gameplay/Jump").Follow("Gameplay/Interact", "Desk/Take");
@@ -473,17 +608,41 @@ namespace Rubickanov.Input.Tests
         }
 
         [Test]
-        public void LoadJson_TwoSlotsOnOneKey_ThatSchemeGoesBackToItsDefaults()
+        public void LoadJson_KeyThatIsNoText_DroppedAlone()
         {
-            LogAssert.Expect(LogType.Warning, new Regex("share <Keyboard>/space"));
+            LogAssert.Expect(LogType.Warning, new Regex("no text is not a key crouch takes"));
+
+            _bindings.LoadJson("{ \"format\": 1, \"keys\": { \"crouch\": null, \"jump\": \"<Keyboard>/f\" } }");
+
+            Assert.That(_bindings.IsDefault(Slot("crouch")), Is.True);
+            Assert.That(_bindings.Current(Slot("jump")), Is.EqualTo("<Keyboard>/f"));
+        }
+
+        [Test]
+        public void LoadJson_SavedKeyOnAnothersDefault_OnlyThatKeyGoesBack()
+        {
+            LogAssert.Expect(LogType.Warning, new Regex("share <Keyboard>/space; crouch goes back to <Keyboard>/leftCtrl"));
 
             _bindings.LoadJson("{ \"format\": 1, \"keys\": { \"crouch\": \"<Keyboard>/space\", \"move.up\": " +
                                "\"<Keyboard>/i\", \"jump.pad\": \"<Gamepad>/buttonNorth\" } }");
 
             Assert.That(_bindings.Current(Slot("crouch")), Is.EqualTo("<Keyboard>/leftCtrl"), "space is jump's");
-            Assert.That(_bindings.IsDefault(Slot("move.up")), Is.True, "the scheme goes back whole");
+            Assert.That(_bindings.Current(Slot("move.up")), Is.EqualTo("<Keyboard>/i"));
             Assert.That(_bindings.Current(Slot("jump.pad")), Is.EqualTo("<Gamepad>/buttonNorth"));
             Assert.That(_changes, Is.EqualTo(0), "loading is not a change to keep");
+        }
+
+        [Test]
+        public void LoadJson_AKeyGoneBackMeetsAnother_ThatGoesBackToo()
+        {
+            LogAssert.Expect(LogType.Warning, new Regex("sprint goes back to <Keyboard>/leftShift"));
+            LogAssert.Expect(LogType.Warning, new Regex("jump goes back to <Keyboard>/space"));
+
+            _bindings.LoadJson("{ \"format\": 1, \"keys\": { \"jump\": \"<Keyboard>/leftShift\", \"sprint\": " +
+                               "\"<Keyboard>/r\", \"crouch\": \"<Keyboard>/k\" } }");
+
+            Assert.That(_bindings.IsDefault(Slot("jump")) && _bindings.IsDefault(Slot("sprint")), Is.True, "R is restart's");
+            Assert.That(_bindings.Current(Slot("crouch")), Is.EqualTo("<Keyboard>/k"));
         }
 
         [Test]

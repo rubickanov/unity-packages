@@ -23,7 +23,10 @@ namespace Rubickanov.Input
             "<Keyboard>/contextMenu", "<Keyboard>/imeSelected",
         };
 
-        /// <summary>The ways of the sticks and the d-pad: a pad slot takes a button, not a direction that moves.</summary>
+        /// <summary>
+        /// The ways of the sticks and the d-pad: a pad slot takes a button, not a direction that moves. A slot whose default
+        /// is one of them takes that one all the same.
+        /// </summary>
         public static readonly IReadOnlyList<string> DefaultPadExcluded = new[]
         {
             "<Gamepad>/leftStick/*", "<Gamepad>/rightStick/*", "<Gamepad>/dpad/*",
@@ -66,14 +69,47 @@ namespace Rubickanov.Input
         /// <summary>How long a chosen control waits for a stronger one (a stick pushed a little sideways first).</summary>
         public float SettleTime { get; set; } = 0.1f;
 
-        private readonly List<HashSet<string>[]> _apart = new();
+        private readonly List<ApartRule> _apart = new();
+        private readonly Dictionary<string, string[]> _excluded = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Keys the slots of <paramref name="action"/> ("Map/Action") never take beside <see cref="KeysExcluded"/> and
+        /// <see cref="PadExcluded"/>, as path patterns: a fixed key it is read with. Its default it always takes.
+        /// </summary>
+        public RebindOptions Exclude(string action, params string[] paths)
+        {
+            if (string.IsNullOrWhiteSpace(action))
+            {
+                throw new ArgumentException("Name the action that never takes the keys", nameof(action));
+            }
+
+            if (paths == null || paths.Length == 0)
+            {
+                throw new ArgumentException($"Name at least one key {action} never takes", nameof(paths));
+            }
+
+            _excluded[action] = (string[])paths.Clone();
+            return this;
+        }
+
+        /// <summary>The path patterns <see cref="Exclude"/> named for <paramref name="action"/>; empty for none.</summary>
+        public IReadOnlyList<string> ExcludedFor(string action) =>
+            _excluded.TryGetValue(action, out string[]? paths) ? paths : Array.Empty<string>();
 
         /// <summary>
         /// Sides the game never reads at once (on foot and in a vehicle; driving and holding on): their slots may share a
         /// key, so W walks and drives. A side names maps or actions, several split by commas: <c>"Player"</c>,
         /// <c>"Vehicle/Throttle, Vehicle/Brake"</c>. A key is Taken only by a slot no side keeps apart from its own.
         /// </summary>
-        public RebindOptions Apart(params string[] sides)
+        public RebindOptions Apart(params string[] sides) => AddApart(null, sides);
+
+        /// <summary>
+        /// As <see cref="Apart(string[])"/>, but only for the keys of <paramref name="scheme"/>: the pad's buttons are the
+        /// phone's while it is up, the keyboard's still act.
+        /// </summary>
+        public RebindOptions Apart(ControlScheme scheme, params string[] sides) => AddApart(scheme, sides);
+
+        private RebindOptions AddApart(ControlScheme? scheme, string[] sides)
         {
             if (sides == null || sides.Length < 2)
             {
@@ -93,7 +129,7 @@ namespace Rubickanov.Input
                 }
             }
 
-            _apart.Add(group);
+            _apart.Add(new ApartRule(group, scheme));
             return this;
         }
 
@@ -158,12 +194,20 @@ namespace Rubickanov.Input
         public IReadOnlyList<KeyValuePair<string, string[]>> Groups => _groups;
 
         /// <summary>Whether the actions <paramref name="a"/> and <paramref name="b"/> ("Map/Action") are never read at once.</summary>
-        public bool AreApart(string a, string b)
+        public bool AreApart(string a, string b) => AreApart(a, b, null);
+
+        /// <summary>As <see cref="AreApart(string, string)"/>, for the keys of <paramref name="scheme"/>.</summary>
+        public bool AreApart(string a, string b, ControlScheme? scheme)
         {
-            foreach (HashSet<string>[] group in _apart)
+            foreach (ApartRule rule in _apart)
             {
-                int sideA = SideOf(group, a);
-                int sideB = SideOf(group, b);
+                if (rule.Scheme != null && rule.Scheme != scheme)
+                {
+                    continue;
+                }
+
+                int sideA = SideOf(rule.Sides, a);
+                int sideB = SideOf(rule.Sides, b);
                 if (sideA >= 0 && sideB >= 0 && sideA != sideB)
                 {
                     return true;
@@ -187,6 +231,19 @@ namespace Rubickanov.Input
             }
 
             return -1;
+        }
+
+        // The sides never read at once, and the one scheme it holds for (null: both).
+        private readonly struct ApartRule
+        {
+            public readonly HashSet<string>[] Sides;
+            public readonly ControlScheme? Scheme;
+
+            public ApartRule(HashSet<string>[] sides, ControlScheme? scheme)
+            {
+                Sides = sides;
+                Scheme = scheme;
+            }
         }
     }
 
