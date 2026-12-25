@@ -38,6 +38,14 @@ input (game) ──► CharacterMotor ──► CharacterMotion ──► Charac
 The motor owns the capsule. A fall suspends it: the ragdoll takes over, the capsule follows the hips upright, and the
 get-up hands the body back.
 
+
+## Rest
+
+`CharacterMotor.Rests()` says, once before a step, that a full step would leave the body as it is: suspended with a
+`Follow` that stays, or standing on ground without a rigidbody with nothing asked of it (one step in ten is still a full
+one). A game that skips the KCC motor then calls `RestStep(dt)` in its place, so `Motion` and `MotionUpdated` go on each
+step. A game that does not ask changes nothing.
+
 ## Assemblies
 
 | Assembly | References | Contents |

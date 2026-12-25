@@ -137,6 +137,23 @@ namespace Rubickanov.Characters
         private float _swimJumpTimer;
         private readonly RaycastHit[] _bottomHits = new RaycastHit[8];
 
+        // Rest: so many quiet steps before it, and standing, one step in so many is a full one all the same.
+        private const int RestAfter = 12;
+        private const int RestCheck = 10;
+        // Water this much short of the depth that floats the body may reach it before the next full step, m.
+        private const float WaveMargin = 0.3f;
+        // A full step that moved the body less left it where it was: m, and the cosine of half the turn.
+        private const float StillMove = 1e-4f;
+        private const float StillTurn = 0.9999999f;
+        private const float LookHeld = 0.99999f;
+        private static int _restPhases;
+        private readonly int _restPhase = _restPhases++ % RestCheck;
+        private int _quiet;
+        private bool _nearAfloat;
+        private bool _moved = true;
+        private Vector3 _leftPosition;
+        private Quaternion _leftRotation = Quaternion.identity;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
         {
@@ -515,7 +532,77 @@ namespace Rubickanov.Characters
                 LeftGround?.Invoke();
             }
 
+            Vector3 position = Motor.TransientPosition;
+            Quaternion rotation = Motor.TransientRotation;
+            _moved = (position - _leftPosition).sqrMagnitude > StillMove * StillMove
+                     || Mathf.Abs(Quaternion.Dot(rotation, _leftRotation)) < StillTurn;
+            _leftPosition = position;
+            _leftRotation = rotation;
             MotionUpdated?.Invoke(Motion);
+        }
+
+        /// <summary>
+        /// Asked once before a step: a full step would leave the body as it is, so the game may skip the motor and call
+        /// <see cref="RestStep"/> instead. True for a suspended body whose <see cref="Follow"/> stays, and for one
+        /// standing on ground without a rigidbody, not about to float, asked for nothing; that one still gets every tenth step in full,
+        /// which finds ground taken away, a thing put into it or a tide. Any input, push or outside move ends it at once.
+        /// </summary>
+        public bool Rests()
+        {
+            if (!Still())
+            {
+                _quiet = 0;
+                return false;
+            }
+
+            if (_quiet < RestAfter)
+            {
+                _quiet++;
+                return false;
+            }
+
+            return _suspended || (_quiet = RestAfter + (_quiet - RestAfter + 1) % RestCheck) != RestAfter + _restPhase;
+        }
+
+        /// <summary>The step of a body at rest: Motion with the head's aim now, and <see cref="MotionUpdated"/>, as in a full one.</summary>
+        public void RestStep(float deltaTime)
+        {
+            WantedVelocity = Vector3.zero;
+            AfterCharacterUpdate(deltaTime);
+        }
+
+        private bool Still()
+        {
+            if (!isActiveAndEnabled || Motor.BaseVelocity != Vector3.zero || _addedVelocity != Vector3.zero
+                || Motor.AttachedRigidbodyOverride is not null || Motor.AttachedRigidbody is not null || Motor.MustUnground())
+            {
+                return false;
+            }
+
+            Vector3 position = Motor.TransientPosition;
+            Quaternion rotation = Motor.TransientRotation;
+            if (_suspended)
+            {
+                // Nearer than this the motor's own step does not move it either.
+                float reach = KinematicCharacterMotor.MinVelocityMagnitude * Time.fixedDeltaTime;
+                return rotation.Equals(_followRotation) && (_followPosition - position).sqrMagnitude < reach * reach;
+            }
+
+            if (_moved || _nearAfloat || _swimming || _pendingJump || _jumpRequested || _faceLook || _move != Vector3.zero
+                || !position.Equals(_leftPosition) || !rotation.Equals(_leftRotation)
+                || !Motor.GroundingStatus.IsStableOnGround)
+            {
+                return false;
+            }
+
+            Collider ground = Motor.GroundingStatus.GroundCollider;
+            if (ground == null || !ground.enabled || !ground.gameObject.activeInHierarchy || ground.attachedRigidbody != null)
+            {
+                return false;
+            }
+
+            Vector3 look = Vector3.ProjectOnPlane(_look, Motor.CharacterUp);
+            return look.sqrMagnitude < 1e-8f || Vector3.Dot(look.normalized, Motor.CharacterForward) > LookHeld;
         }
 
         // Starts and stops swimming by the depth of the water at rest over the bottom, so waves do not flip it: a
@@ -529,6 +616,15 @@ namespace Rubickanov.Characters
                 surface = 0f;
                 water = Vector3.zero;
                 _swimming = false;
+                _nearAfloat = false;
+                return false;
+            }
+
+            _nearAfloat = surface - position.y > Settings.FloatDepth - 0.1f - WaveMargin;
+            // The soles above the float line: no swimmer yet, whatever the bottom under them.
+            if (!_swimming && surface - position.y <= Settings.FloatDepth - 0.1f)
+            {
+                _swimJumpTimer = Mathf.Max(0f, _swimJumpTimer - deltaTime);
                 return false;
             }
 
@@ -539,8 +635,8 @@ namespace Rubickanov.Characters
             }
             else
             {
-                // The soles reach the float line: wading in, or falling in from above.
-                _swimming = depth > Settings.SwimEnterDepth && surface - position.y > Settings.FloatDepth - 0.1f;
+                // The soles reach the float line (above): wading in, or falling in from above.
+                _swimming = depth > Settings.SwimEnterDepth;
             }
 
             _swimJumpTimer = Mathf.Max(0f, _swimJumpTimer - deltaTime);
